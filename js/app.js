@@ -2,9 +2,10 @@
 import { config, cache, cacheRabais, appeler, lienInvitation, lireInvitation } from './api.js';
 import { mots, separerNom, rechercheParDefaut, indexer, correspond, normaliser } from './recherche.js';
 import qrcode from './qrcode.js';
+import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 
-const VERSION_APP = 'Épicerie · v0.2.0';
+const VERSION_APP = 'Épicerie · v0.2.1';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -46,8 +47,6 @@ function h(tag, attrs = {}, ...enfants) {
   return n;
 }
 
-const argent = v => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? '—'
-  : Number(v).toLocaleString('fr-CA', { style: 'currency', currency: 'CAD' });
 const jourCourt = d => d ? new Date(d).toLocaleDateString('fr-CA', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
 const dates = c => jourCourt(c.debut) + ' au ' + jourCourt(new Date(new Date(c.fin).getTime() - 1000));
 const heure = d => d ? new Date(d).toLocaleString('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -91,21 +90,21 @@ function construireRabais() {
   const brut = cacheRabais.get();
   const circ = circulairesParId();
   rabais = [];
-  for (const [flyerId, itemId, nom, prix, image, page] of (brut && brut.rabais) || []) {
+  for (const [flyerId, itemId, nom, brutPrix, image, page, avant, unite, apres] of (brut && brut.rabais) || []) {
     const c = circ.get(flyerId);
     if (!c || estTerminee(c)) continue;
     const { titre, detail } = separerNom(nom);
-    rabais.push({ flyerId, itemId, nom, titre, detail, prix: prix === '' ? null : Number(prix), image, page,
+    const prix = brutPrix === '' || brutPrix === null ? null : Number(brutPrix);
+    rabais.push({ flyerId, itemId, nom, titre, detail, prix, image, page, ...analyserPrix(prix, avant, unite, apres),
       magasin: c.magasin, circulaire: c, aVenir: estAVenir(c), index: indexer(nom) });
   }
 }
 
-/** Articles des circulaires qui répondent à une recherche, du moins cher au plus cher. */
+/** Articles des circulaires qui répondent à une recherche, du moins cher au plus cher (au poids : aux 100 g). */
 function chercher(texte, { aVenir = false, magasin = '' } = {}) {
   const m = mots(texte);
   if (!m.length) return [];
-  return rabais.filter(r => r.aVenir === aVenir && r.prix && (!magasin || r.magasin === magasin) && correspond(m, r.index))
-    .sort((a, b) => a.prix - b.prix);
+  return trierParPrix(rabais.filter(r => r.aVenir === aVenir && r.valeur && (!magasin || r.magasin === magasin) && correspond(m, r.index)));
 }
 
 /** Meilleures offres pour un article de la liste (en cours, à venir, et dans son épicerie). */
@@ -114,15 +113,17 @@ function offres(a) {
   const cours = chercher(q);
   const venir = chercher(q, { aVenir: true });
   // L'article exact choisi dans une circulaire compte même si la recherche ne le trouve pas.
-  if (a.itemId) {
-    const exact = rabais.find(r => r.itemId === a.itemId && r.prix);
-    if (exact) { const l = exact.aVenir ? venir : cours; if (!l.includes(exact)) { l.push(exact); l.sort((x, y) => x.prix - y.prix); } }
-  }
-  const coursMagasin = a.magasin ? cours.find(r => r.magasin === a.magasin) || null : null;
-  const reference = a.magasin ? coursMagasin : cours[0] || null;
-  const meilleurVenir = venir[0] || null;
-  const moinsCherVenir = meilleurVenir && (!reference || meilleurVenir.prix < reference.prix) ? meilleurVenir : null;
-  return { cours, venir, meilleur: cours[0] || null, coursMagasin, reference, moinsCherVenir };
+  const exact = a.itemId ? rabais.find(r => r.itemId === a.itemId && r.valeur) || null : null;
+  if (exact) { const l = exact.aVenir ? venir : cours; if (!l.includes(exact)) { l.push(exact); trierParPrix(l); } }
+  // On compare au poids OU à l'unité : le genre de l'article choisi, sinon celui du meilleur résultat.
+  const genre = exact ? exact.genre : (cours[0] || venir[0] || {}).genre;
+  const comparables = l => l.filter(r => r.genre === genre);
+  const meilleur = comparables(cours)[0] || null;
+  const coursMagasin = a.magasin ? comparables(cours).find(r => r.magasin === a.magasin) || null : null;
+  const reference = a.magasin ? coursMagasin : meilleur;
+  const meilleurVenir = comparables(venir)[0] || null;
+  const moinsCherVenir = meilleurVenir && (!reference || moinsCher(meilleurVenir, reference)) ? meilleurVenir : null;
+  return { cours, venir, meilleur, coursMagasin, reference, moinsCherVenir };
 }
 
 function articleOuvert() { return donnees.liste.find(a => a.id === detailId) || null; }
@@ -283,7 +284,7 @@ function ecranListe() {
       return;
     }
     suggestions.append(h('p', { class: 'petit' }, 'Dans les circulaires (touche pour ajouter ce produit) :'),
-      ...trouves.map((r, i) => ligneRabais(r, { meilleur: i === 0 && trouves.length > 1, apres: () => { saisie = ''; } })));
+      ...trouves.map((r, i) => ligneRabais(r, { meilleur: i === 0 && meilleurComparable(trouves), apres: () => { saisie = ''; } })));
   };
   const champ = h('input', { id: 'champ-ajout', type: 'text', value: saisie, placeholder: 'Ajouter un article (ex. beurre)',
     autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'Article à ajouter',
@@ -342,9 +343,9 @@ function bandeauAVenir(aFaire) {
     h('p', { class: 'petit' }, noms + ' · dès ' + debut),
     moinsChers.map(({ a, o }) => h('button', { class: 'ligne-venir', onclick: () => { detailId = a.id; afficher(); } },
       h('span', {}, a.nom),
-      h('span', { class: 'variation baisse' }, argent(o.moinsCherVenir.prix) + ' · ' + o.moinsCherVenir.magasin),
+      h('span', { class: 'variation baisse' }, textePrixCourt(o.moinsCherVenir) + ' · ' + o.moinsCherVenir.magasin),
       h('span', { class: 'petit' }, o.reference
-        ? 'maintenant ' + argent(o.reference.prix) + ' chez ' + o.reference.magasin
+        ? 'maintenant ' + textePrixCourt(o.reference) + ' chez ' + o.reference.magasin
         : 'pas en rabais cette semaine'))),
     h('button', { class: 'lien', onclick: () => { onglet = 'circulaires'; quand = 'venir'; config.onglet = onglet; afficher(); } },
       'Voir les circulaires à venir →'));
@@ -353,15 +354,15 @@ function bandeauAVenir(aFaire) {
 function ligneArticle(a, o) {
   const infos = [];
   if (a.magasin) {
-    if (o.coursMagasin) infos.push(h('span', { class: 'prix-ligne' }, argent(o.coursMagasin.prix)), ' · ' + a.magasin);
+    if (o.coursMagasin) infos.push(h('span', { class: 'prix-ligne' }, textePrixCourt(o.coursMagasin)), ' · ' + a.magasin);
     else infos.push('Pas en rabais chez ' + a.magasin + ' cette semaine');
-  } else if (o.meilleur) infos.push(h('span', { class: 'prix-ligne' }, argent(o.meilleur.prix)), ' · ' + o.meilleur.magasin);
+  } else if (o.meilleur) infos.push(h('span', { class: 'prix-ligne' }, textePrixCourt(o.meilleur)), ' · ' + o.meilleur.magasin);
   else infos.push('Aucun rabais trouvé cette semaine');
   const etiquettes = [];
-  if (a.magasin && o.meilleur && (!o.coursMagasin || o.meilleur.prix < o.coursMagasin.prix) && o.meilleur.magasin !== a.magasin)
-    etiquettes.push(h('span', { class: 'etiquette orange' }, 'Moins cher chez ' + o.meilleur.magasin + ' : ' + argent(o.meilleur.prix)));
+  if (a.magasin && o.meilleur && (!o.coursMagasin || moinsCher(o.meilleur, o.coursMagasin)) && o.meilleur.magasin !== a.magasin)
+    etiquettes.push(h('span', { class: 'etiquette orange' }, 'Moins cher chez ' + o.meilleur.magasin + ' : ' + textePrixCourt(o.meilleur)));
   if (o.moinsCherVenir)
-    etiquettes.push(h('span', { class: 'variation baisse' }, '↓ ' + argent(o.moinsCherVenir.prix) + ' chez ' + o.moinsCherVenir.magasin + ' dès ' + jourCourt(o.moinsCherVenir.circulaire.debut)));
+    etiquettes.push(h('span', { class: 'variation baisse' }, '↓ ' + textePrixCourt(o.moinsCherVenir) + ' chez ' + o.moinsCherVenir.magasin + ' dès ' + jourCourt(o.moinsCherVenir.circulaire.debut)));
   return h('div', { class: 'ligne-article' + (a.coche ? ' coche' : '') + (a.temporaire ? ' attente' : '') },
     h('input', { type: 'checkbox', class: 'case', checked: a.coche, 'aria-label': 'Acheté : ' + a.nom, onchange: e => cocher(a, e.target.checked) }),
     h('button', { class: 'contenu-article', onclick: () => { if (!a.temporaire) { detailId = a.id; afficher(); } } },
@@ -382,7 +383,8 @@ function ligneRabais(r, { meilleur = false, apres = null } = {}) {
       r.detail ? h('span', { class: 'petit' }, r.detail) : null,
       h('span', { class: 'petit' }, r.magasin + (r.aVenir ? ' · dès ' + jourCourt(r.circulaire.debut) : ''))),
     h('span', { class: 'ligne-rabais-prix' },
-      h('strong', {}, argent(r.prix)),
+      h('strong', {}, textePrix(r).principal),
+      textePrix(r).sous ? h('span', { class: 'petit' }, textePrix(r).sous) : null,
       meilleur ? h('span', { class: 'variation baisse' }, 'Meilleur prix') : null,
       dejaLa ? h('span', { class: 'petit' }, '✓ dans la liste') : null));
 }
@@ -399,7 +401,7 @@ function ecranArticle() {
   magasin.value = a.magasin;
   const liste = (titre, l, vide) => h('section', {},
     h('h3', {}, titre),
-    l.length ? l.slice(0, 8).map((r, i) => ligneRabais(r, { meilleur: i === 0 && l.length > 1 })) : h('p', { class: 'petit' }, vide));
+    l.length ? l.slice(0, 8).map((r, i) => ligneRabais(r, { meilleur: i === 0 && meilleurComparable(l) })) : h('p', { class: 'petit' }, vide));
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
       h('div', { class: 'feuille-entete' },
@@ -435,7 +437,7 @@ function ecranCirculaires() {
     const trouves = chercher(texteRecherche, { aVenir: quand === 'venir' });
     if (!trouves.length) { resultats.append(h('p', { class: 'vide' }, 'Rien trouvé pour « ' + texteRecherche + ' ».')); return; }
     resultats.append(h('p', { class: 'petit' }, trouves.length + ' résultat' + (trouves.length > 1 ? 's' : '') + ', du moins cher au plus cher. Touche un article pour l\'ajouter à la liste.'),
-      ...trouves.slice(0, 80).map((r, i) => ligneRabais(r, { meilleur: i === 0 && trouves.length > 1 })));
+      ...trouves.slice(0, 80).map((r, i) => ligneRabais(r, { meilleur: i === 0 && meilleurComparable(trouves) })));
   };
   majResultats();
   const segment = (cle, texte, n) => h('button', { class: 'puce' + (quand === cle ? ' active' : ''), onclick: () => { quand = cle; afficher(); } },
@@ -479,12 +481,13 @@ function ecranCirculaire() {
     const avant = new Map();
     for (const r of rabais) if (!r.aVenir && r.magasin === c.magasin) {
       const k = normaliser(r.nom);
-      if (!avant.has(k) || (r.prix && r.prix < avant.get(k))) avant.set(k, r.prix);
+      const ex = avant.get(k);
+      if (!ex || (r.valeur && (!ex.valeur || moinsCher(r, ex)))) avant.set(k, r);
     }
     for (const r of articles) {
       const k = normaliser(r.nom);
       if (!avant.has(k)) changement.set(r.itemId, { texte: 'Nouveau', classe: 'etiquette orange' });
-      else if (r.prix && avant.get(k) && r.prix < avant.get(k)) changement.set(r.itemId, { texte: '↓ était ' + argent(avant.get(k)), classe: 'variation baisse' });
+      else if (moinsCher(r, avant.get(k))) changement.set(r.itemId, { texte: '↓ était ' + textePrixCourt(avant.get(k)), classe: 'variation baisse' });
     }
     if (seulementChangements) articles = articles.filter(r => changement.has(r.itemId));
   }
@@ -536,7 +539,8 @@ function carteRabais(r, changement) {
   const dejaLa = donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
   return h('button', { class: 'carte-rabais' + (dejaLa ? ' deja' : ''), onclick: () => ajouterRabais(r) },
     imageSure(r.image) ? h('img', { src: r.image, alt: '', loading: 'lazy' }) : h('span', { class: 'sans-image' }, '🛒'),
-    h('span', { class: 'carte-rabais-prix' }, r.prix ? argent(r.prix) : 'Voir page ' + r.page),
+    h('span', { class: 'carte-rabais-prix' }, r.prix ? textePrix(r).principal : 'Voir page ' + r.page),
+    r.prix && textePrix(r).sous ? h('span', { class: 'petit' }, textePrix(r).sous) : null,
     h('span', { class: 'carte-rabais-nom' }, r.titre),
     changement ? h('span', { class: changement.classe }, changement.texte) : null,
     dejaLa ? h('span', { class: 'coche-liste' }, '✓ dans la liste') : null);
