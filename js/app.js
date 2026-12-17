@@ -5,7 +5,7 @@ import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 
-const VERSION_APP = 'Épicerie · v0.3.0';
+const VERSION_APP = 'Épicerie · v0.3.1';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -22,6 +22,7 @@ let detailId = null;       // article de la liste ouvert
 let fenetre = null;        // 'reglages' | 'qr' | null
 let zoom = null;           // page agrandie : { flyerId, index }
 let zoomEtat = { s: 1, tx: 0, ty: 0 }; // agrandissement et déplacement de la page agrandie
+let zoomDepart = null; // ouverture en pinçant : { s (largeur voulue en px), x, y (doigts), fx, fy (point de la page) }
 let nbCartes = 40;         // onglet Articles : cartes affichées (on en ajoute en faisant défiler)
 let saisie = '';           // case « Ajouter un article »
 let magasinSaisie = '';    // épicerie choisie pour l'ajout ('' = n'importe laquelle)
@@ -191,22 +192,40 @@ function ecranZoom() {
     appliquer();
   };
 
-  // Gestes (pointer events : doigts et souris).
+  // Gestes : événements tactiles pour les doigts (les plus fiables dans l'app Android), pointer pour la souris.
   const doigts = new Map();
-  let depart = null, glisse = false, minuterie = null, dernierTap = null;
+  let depart = null, glisse = false, pince = false, minuterie = null, dernierTap = null;
   const point = e => { const r = scene.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const noter = () => {
     const pts = [...doigts.values()];
     depart = { ...zoomEtat, pts };
   };
-  scene.addEventListener('pointerdown', e => {
-    if (!doigts.size) glisse = false;
-    doigts.set(e.pointerId, point(e));
+  const poser = (id, q) => {
+    if (!doigts.size) { glisse = false; pince = false; }
+    doigts.set(id, q);
     noter();
-  });
-  scene.addEventListener('pointermove', e => {
-    if (!doigts.has(e.pointerId) || !depart) return;
-    doigts.set(e.pointerId, point(e));
+  };
+  const lever = id => {
+    if (!doigts.delete(id)) return;
+    noter();
+    // Rapetissée à deux doigts jusqu'à la taille normale : on revient à la liste des pages.
+    if (!doigts.size && pince && zoomEtat.s <= 1.05) fermer();
+  };
+  scene.addEventListener('touchstart', e => { for (const t of e.changedTouches) poser(t.identifier, point(t)); }, { passive: true });
+  scene.addEventListener('touchmove', e => {
+    e.preventDefault();
+    let vu = false;
+    for (const t of e.changedTouches) if (doigts.has(t.identifier)) { doigts.set(t.identifier, point(t)); vu = true; }
+    if (vu) bouger();
+  }, { passive: false });
+  scene.addEventListener('touchend', e => { for (const t of e.changedTouches) lever(t.identifier); });
+  scene.addEventListener('touchcancel', e => { for (const t of e.changedTouches) lever(t.identifier); });
+  scene.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') poser('souris', point(e)); });
+  scene.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && doigts.has('souris')) { doigts.set('souris', point(e)); bouger(); } });
+  scene.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') lever('souris'); });
+  scene.addEventListener('dragstart', e => e.preventDefault());
+  function bouger() {
+    if (!depart) return;
     const pts = [...doigts.values()];
     if (pts.length === 1 && depart.pts.length === 1) {
       const dx = pts[0].x - depart.pts[0].x, dy = pts[0].y - depart.pts[0].y;
@@ -215,7 +234,7 @@ function ecranZoom() {
       zoomEtat = { s: depart.s, tx: depart.tx + dx, ty: depart.ty + dy };
       appliquer();
     } else if (pts.length >= 2 && depart.pts.length >= 2) {
-      glisse = true;
+      glisse = true; pince = true;
       const d0 = Math.hypot(depart.pts[0].x - depart.pts[1].x, depart.pts[0].y - depart.pts[1].y) || 1;
       const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const m0 = { x: (depart.pts[0].x + depart.pts[1].x) / 2, y: (depart.pts[0].y + depart.pts[1].y) / 2 };
@@ -225,10 +244,7 @@ function ecranZoom() {
       zoomEtat = { s, tx: m.x - px * s, ty: m.y - py * s };
       appliquer();
     }
-  });
-  const lever = e => { doigts.delete(e.pointerId); noter(); };
-  scene.addEventListener('pointerup', lever);
-  scene.addEventListener('pointercancel', lever);
+  }
   scene.addEventListener('wheel', e => { e.preventDefault(); const q = point(e); agrandir(zoomEtat.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), q.x, q.y); }, { passive: false });
   // Toucher : on attend un instant pour savoir si c'est un double toucher (agrandir) ou un toucher simple (article).
   scene.addEventListener('click', e => {
@@ -247,7 +263,7 @@ function ecranZoom() {
   }, true);
 
   const aller = i => { zoom = { flyerId: c.flyerId, index: i }; zoomEtat = { s: 1, tx: 0, ty: 0 }; afficher(); };
-  const fermer = () => { zoom = null; afficher(); };
+  function fermer() { zoom = null; afficher(); }
   const ecran = h('div', { class: 'zoom', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Page ' + p.page + ' agrandie' },
     h('div', { class: 'zoom-barre' },
       h('button', { class: 'icone', 'aria-label': 'Page précédente', disabled: zoom.index === 0, onclick: () => aller(zoom.index - 1) }, '‹'),
@@ -257,7 +273,17 @@ function ecranZoom() {
       h('button', { class: 'icone', 'aria-label': 'Agrandir', onclick: () => agrandir(zoomEtat.s * 1.5, scene.clientWidth / 2, scene.clientHeight / 2) }, '+'),
       h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
     scene);
-  requestAnimationFrame(appliquer);
+  requestAnimationFrame(() => {
+    // Ouverte en pinçant une page de la liste : même grandeur à l'écran, même endroit sous les doigts.
+    const d = zoomDepart;
+    zoomDepart = null;
+    if (d && contenu.offsetWidth) {
+      const r = scene.getBoundingClientRect();
+      const s = Math.min(6, Math.max(1, d.s / contenu.offsetWidth));
+      zoomEtat = { s, tx: d.x - r.left - d.fx * contenu.offsetWidth * s, ty: d.y - r.top - d.fy * contenu.offsetHeight * s };
+    }
+    appliquer();
+  });
   return ecran;
 }
 
@@ -642,12 +668,58 @@ function ecranCirculaire() {
         estAVenir(c) && (vueFlyer === 'articles' || !pages.length) ? h('button', { class: 'puce' + (seulementChangements ? ' active' : ''),
           onclick: () => { seulementChangements = !seulementChangements; afficher(); } }, 'Nouveaux et baisses (' + changement.size + ')') : null),
       vueFlyer === 'pages' && pages.length
-        ? h('div', {}, h('p', { class: 'petit' }, 'Touche un article sur la page pour l\'ajouter à la liste.'),
-            h('div', { class: 'pages' }, pages.map((p, i) => h('div', { class: 'page-cadre' }, pageEnTuiles(c, p, tousArticles),
-              h('button', { class: 'loupe', 'aria-label': 'Agrandir la page ' + p.page,
-                onclick: () => { zoom = { flyerId: c.flyerId, index: i }; zoomEtat = { s: 1, tx: 0, ty: 0 }; afficher(); } }, '🔍')))))
+        ? h('div', {}, h('p', { class: 'petit' }, 'Touche un article pour l\'ajouter. Écarte deux doigts pour agrandir.'),
+            h('div', { class: 'pages' }, pages.map((p, i) => pincerPourAgrandir(h('div', { class: 'page-cadre' }, pageEnTuiles(c, p, tousArticles)), c.flyerId, i))))
         : articles.length ? grilleArticles(articles, changement)
           : h('p', { class: 'vide' }, seulementChangements ? 'Rien de nouveau ni de moins cher.' : 'Aucun article lu dans cette circulaire.')));
+}
+
+/**
+ * Deux doigts sur une page de la liste : elle grandit sous les doigts, puis s'ouvre en plein écran au même
+ * agrandissement et au même endroit (ecranZoom). Ctrl + molette (ou pincer le pavé tactile) fait pareil sur le PC.
+ */
+function pincerPourAgrandir(cadre, flyerId, index) {
+  let d0 = 0, depart = null, s = 1;
+  const pts = e => [...e.touches].slice(0, 2).map(t => ({ x: t.clientX, y: t.clientY }));
+  const ecart = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  const ouvrir = (s2, d) => {
+    zoom = { flyerId, index };
+    zoomEtat = { s: 1, tx: 0, ty: 0 };
+    zoomDepart = { ...d, s: s2 * d.largeur };
+    afficher();
+  };
+  const reperer = (x, y) => {
+    const r = cadre.getBoundingClientRect();
+    return { x, y, fx: (x - r.left) / r.width, fy: (y - r.top) / r.height, largeur: r.width };
+  };
+  cadre.addEventListener('touchstart', e => {
+    if (e.touches.length !== 2) return;
+    const p = pts(e);
+    d0 = ecart(p) || 1; s = 1;
+    depart = reperer((p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2);
+    cadre.style.transformOrigin = (depart.fx * 100) + '% ' + (depart.fy * 100) + '%';
+    cadre.classList.add('pince');
+  }, { passive: true });
+  cadre.addEventListener('touchmove', e => {
+    if (!depart || e.touches.length < 2) return;
+    e.preventDefault();
+    s = Math.max(1, Math.min(6, ecart(pts(e)) / d0));
+    cadre.style.transform = 'scale(' + s + ')';
+  }, { passive: false });
+  const fin = e => {
+    if (!depart || e.touches.length >= 2) return;
+    const d = depart; depart = null;
+    cadre.style.transform = ''; cadre.classList.remove('pince');
+    if (s > 1.15) ouvrir(s, d);
+  };
+  cadre.addEventListener('touchend', fin);
+  cadre.addEventListener('touchcancel', fin);
+  cadre.addEventListener('wheel', e => {
+    if (!e.ctrlKey || e.deltaY >= 0) return;
+    e.preventDefault();
+    ouvrir(1.8, reperer(e.clientX, e.clientY));
+  }, { passive: false });
+  return cadre;
 }
 
 /**
@@ -882,6 +954,8 @@ async function ajouter(article) {
     if (i >= 0) donnees.liste[i] = r.article;
   });
   if (!rep) { donnees.liste = donnees.liste.filter(a => a !== temp); afficher(); }
+  // Retiré pendant que l'ajout se faisait : on l'enlève maintenant que le serveur lui a donné un numéro.
+  else if (temp.aRetirer && rep.article) await action('supprimer', { id: rep.article.id, par: config.moi });
   return rep;
 }
 
@@ -898,7 +972,6 @@ const estDansListe = r => donnees.liste.some(a => a.itemId === r.itemId && !a.co
 function ajouterRabais(r) {
   const deja = donnees.liste.find(a => a.itemId === r.itemId && !a.coche);
   if (deja) {
-    if (deja.temporaire) return; // ajout encore en cours
     if (confirm('Retirer « ' + deja.nom + ' » de la liste ?')) supprimer(deja);
     return;
   }
@@ -916,6 +989,7 @@ async function supprimer(a) {
   detailId = null;
   donnees.liste = donnees.liste.filter(x => x !== a);
   afficher();
+  if (a.temporaire) { a.aRetirer = true; return; } // ajout pas encore fini : ajouter() le retirera ensuite
   const rep = await action('supprimer', { id: a.id, par: config.moi });
   if (!rep) charger();
 }

@@ -339,10 +339,12 @@ input[type=search] {
 .coche-liste { font-size: 12px; color: var(--accent); font-weight: 700; }
 .carte-rabais:not(.deja) .coche-liste { display: none; }
 .suite-cartes { height: 40px; }
-/* Pages : loupe et page agrandie */
-.page-cadre { position: relative; }
-.loupe { position: absolute; right: 8px; bottom: 8px; z-index: 2; width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%;
-  border: 0; background: rgba(0, 0, 0, .65); color: #fff; font-size: 20px; line-height: 44px; }
+/* Pages : pincer pour agrandir, puis page agrandie */
+.page-cadre { position: relative; transition: transform .15s; }
+.page-cadre.pince { z-index: 5; transition: none; }
+.pages { touch-action: pan-y; }
+.page-circulaire { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.page-circulaire img { pointer-events: none; -webkit-user-drag: none; }
 .zoom { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: #111; }
 .zoom-barre { display: flex; align-items: center; gap: 4px; padding: calc(6px + env(safe-area-inset-top)) 8px 6px; background: #000; color: #fff; }
 .zoom-barre span { flex: 1; text-align: center; font-weight: 700; }
