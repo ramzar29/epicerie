@@ -5,7 +5,7 @@ import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 
-const VERSION_APP = 'Épicerie · v0.2.1';
+const VERSION_APP = 'Épicerie · v0.2.2';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -16,7 +16,7 @@ let onglet = config.onglet === 'circulaires' ? 'circulaires' : 'liste';
 let quand = 'cours';       // Circulaires : 'cours' (en cours) ou 'venir' (à venir)
 let texteRecherche = '';   // Circulaires : recherche
 let flyerOuvert = null;    // id de la circulaire ouverte
-let vueFlyer = 'articles'; // 'articles' | 'pages'
+let vueFlyer = 'pages'; // 'articles' | 'pages'
 let seulementChangements = false; // circulaire à venir : seulement nouveaux et baisses
 let detailId = null;       // article de la liste ouvert
 let fenetre = null;        // 'reglages' | 'qr' | null
@@ -90,14 +90,20 @@ function construireRabais() {
   const brut = cacheRabais.get();
   const circ = circulairesParId();
   rabais = [];
-  for (const [flyerId, itemId, nom, brutPrix, image, page, avant, unite, apres] of (brut && brut.rabais) || []) {
+  for (const [flyerId, itemId, nom, brutPrix, image, page, avant, unite, apres, zones] of (brut && brut.rabais) || []) {
     const c = circ.get(flyerId);
     if (!c || estTerminee(c)) continue;
     const { titre, detail } = separerNom(nom);
     const prix = brutPrix === '' || brutPrix === null ? null : Number(brutPrix);
-    rabais.push({ flyerId, itemId, nom, titre, detail, prix, image, page, ...analyserPrix(prix, avant, unite, apres),
+    rabais.push({ flyerId, itemId, nom, titre, detail, prix, image, page, zones: lireZones(zones), ...analyserPrix(prix, avant, unite, apres),
       magasin: c.magasin, circulaire: c, aVenir: estAVenir(c), index: indexer(nom) });
   }
+}
+
+/** Rectangles d'un article sur les pages : [[gauche, droite, haut, bas], …] (texte JSON du serveur). */
+function lireZones(texte) {
+  try { const z = JSON.parse(texte || '[]'); return Array.isArray(z) ? z.filter(r => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite)) : []; }
+  catch { return []; }
 }
 
 /** Articles des circulaires qui répondent à une recherche, du moins cher au plus cher (au poids : aux 100 g). */
@@ -461,7 +467,7 @@ function listeCirculaires(liste) {
   }
   const logos = new Map((donnees.magasins || []).map(m => [m.nom, m.logo]));
   return h('div', {}, [...liste].sort((a, b) => a.magasin.localeCompare(b.magasin, 'fr') || b.nbArticles - a.nbArticles).map(c =>
-    h('button', { class: 'carte carte-circulaire', onclick: () => { flyerOuvert = c.flyerId; vueFlyer = 'articles'; window.scrollTo(0, 0); afficher(); } },
+    h('button', { class: 'carte carte-circulaire', onclick: () => { flyerOuvert = c.flyerId; vueFlyer = 'pages'; window.scrollTo(0, 0); afficher(); } },
       imageSure(logos.get(c.magasin)) ? h('img', { class: 'logo-magasin', src: logos.get(c.magasin), alt: '' }) : h('span', { class: 'logo-magasin' }),
       h('span', { class: 'carte-texte' },
         h('span', { class: 'nom-article' }, c.magasin),
@@ -474,7 +480,8 @@ function ecranCirculaire() {
   const c = circulairesParId().get(flyerOuvert);
   const retour = () => { flyerOuvert = null; seulementChangements = false; afficher(); };
   if (!c) { flyerOuvert = null; return h('div', {}, entete('Circulaire', retour), h('p', { class: 'vide' }, 'Cette circulaire n\'est plus disponible.')); }
-  let articles = rabais.filter(r => r.flyerId === c.flyerId);
+  const tousArticles = rabais.filter(r => r.flyerId === c.flyerId);
+  let articles = tousArticles;
   // Circulaire à venir : comparer à la circulaire en cours de la même épicerie (même nom = même produit).
   const changement = new Map();
   if (estAVenir(c)) {
@@ -497,12 +504,13 @@ function ecranCirculaire() {
     h('main', { class: 'principal-contenu' },
       h('p', { class: 'sous-titre' }, (titreCirculaire(c) ? titreCirculaire(c) + ' · ' : '') + (estAVenir(c) ? 'À venir · ' : '') + dates(c)),
       h('div', { class: 'puces' },
-        h('button', { class: 'puce' + (vueFlyer === 'articles' ? ' active' : ''), onclick: () => { vueFlyer = 'articles'; afficher(); } }, 'Articles'),
         pages.length ? h('button', { class: 'puce' + (vueFlyer === 'pages' ? ' active' : ''), onclick: () => { vueFlyer = 'pages'; afficher(); } }, 'Pages (' + pages.length + ')') : null,
-        estAVenir(c) && vueFlyer === 'articles' ? h('button', { class: 'puce' + (seulementChangements ? ' active' : ''),
+        h('button', { class: 'puce' + (vueFlyer === 'articles' || !pages.length ? ' active' : ''), onclick: () => { vueFlyer = 'articles'; afficher(); } }, 'Articles'),
+        estAVenir(c) && (vueFlyer === 'articles' || !pages.length) ? h('button', { class: 'puce' + (seulementChangements ? ' active' : ''),
           onclick: () => { seulementChangements = !seulementChangements; afficher(); } }, 'Nouveaux et baisses (' + changement.size + ')') : null),
-      vueFlyer === 'pages'
-        ? h('div', { class: 'pages' }, pages.map(p => pageEnTuiles(c, p)))
+      vueFlyer === 'pages' && pages.length
+        ? h('div', {}, h('p', { class: 'petit' }, 'Touche un article sur la page pour l\'ajouter à la liste.'),
+            h('div', { class: 'pages' }, pages.map(p => pageEnTuiles(c, p, tousArticles))))
         : h('div', { class: 'grille' }, articles.length ? articles.map(r => carteRabais(r, changement.get(r.itemId)))
           : h('p', { class: 'vide' }, seulementChangements ? 'Rien de nouveau ni de moins cher.' : 'Aucun article lu dans cette circulaire.'))));
 }
@@ -513,7 +521,7 @@ function ecranCirculaire() {
  * (à ce niveau, l'image fait la grande image ÷ resolutions[niveau]). Les rangées se comptent à partir
  * du BAS de la grande image (rangée 0 = en bas). On prend le niveau le plus petit qui reste net à l'écran.
  */
-function pageEnTuiles(c, p) {
+function pageEnTuiles(c, p, articles = []) {
   const res = c.resolutions || [];
   if (!/^flyers\/[\w-]+\/$/.test(c.chemin || '') || !res.length || !c.hauteur) return null;
   const largeur = p.d - p.g, hauteur = p.h - p.b;
@@ -532,7 +540,17 @@ function pageEnTuiles(c, p) {
         style: `left:${(col * 256 - x0) * kx}%;top:${(haut - (rang + 1) * 256) * ky}%;width:${256 * kx}%;height:${256 * ky}%` }));
     }
   }
-  return h('div', { class: 'page-circulaire', role: 'img', 'aria-label': 'Page ' + p.page, style: `aspect-ratio:${largeur}/${hauteur}` }, tuiles);
+  // Zones touchables : une par article de la page (rectangles en coordonnées de la grande image, comme la page).
+  const zones = [];
+  for (const r of articles) for (const [g, d, zh, zb] of r.zones || []) {
+    const gauche = Math.max(g, p.g), droite = Math.min(d, p.d), haut2 = Math.min(zh, p.h), bas2 = Math.max(zb, p.b);
+    if (droite - gauche < 5 || haut2 - bas2 < 5) continue; // pas sur cette page
+    const dejaLa = donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
+    zones.push(h('button', { class: 'zone-article' + (dejaLa ? ' deja' : ''), 'aria-label': r.titre + (r.prix ? ', ' + textePrixCourt(r) : ''),
+      title: r.titre, onclick: () => ajouterRabais(r),
+      style: `left:${(gauche - p.g) / largeur * 100}%;top:${(p.h - haut2) / hauteur * 100}%;width:${(droite - gauche) / largeur * 100}%;height:${(haut2 - bas2) / hauteur * 100}%` }));
+  }
+  return h('div', { class: 'page-circulaire', 'aria-label': 'Page ' + p.page, style: `aspect-ratio:${largeur}/${hauteur}` }, tuiles, zones);
 }
 
 function carteRabais(r, changement) {

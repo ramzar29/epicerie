@@ -341,6 +341,9 @@ input[type=search] {
 .pages { display: grid; gap: 10px; }
 .page-circulaire { position: relative; overflow: hidden; width: 100%; background: #fff; border-radius: 8px; }
 .page-circulaire img { position: absolute; display: block; max-width: none; }
+.zone-article { position: absolute; padding: 0; margin: 0; min-height: 0; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.zone-article:active { background: rgba(31, 122, 69, .25); }
+.zone-article.deja { outline: 3px solid var(--accent); outline-offset: -3px; background: rgba(31, 122, 69, .08); }
 
 /* Réglages */
 .liste-magasins { display: grid; max-height: 46vh; overflow-y: auto; border: 1px solid var(--ligne); border-radius: 12px; padding: 0 10px; }
