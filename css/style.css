@@ -352,3 +352,5 @@ input[type=search] {
 .etiquette-champ select { width: 100%; }
 .feuille h3 { font-size: 15px; margin: 18px 0 8px; }
 .feuille .principal.large { margin-top: 12px; }
+.bandeau-apk { display: block; margin-bottom: 10px; text-decoration: none; font-weight: 600; }
+.accueil a.principal { text-decoration: none; }

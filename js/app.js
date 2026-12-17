@@ -2,8 +2,9 @@
 import { config, cache, cacheRabais, appeler, lienInvitation, lireInvitation } from './api.js';
 import { mots, separerNom, rechercheParDefaut, indexer, correspond, normaliser } from './recherche.js';
 import qrcode from './qrcode.js';
+import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 
-const VERSION_APP = 'Épicerie · v0.1.0';
+const VERSION_APP = 'Épicerie · v0.2.0';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -21,6 +22,9 @@ let fenetre = null;        // 'reglages' | 'qr' | null
 let saisie = '';           // case « Ajouter un article »
 let magasinSaisie = '';    // épicerie choisie pour l'ajout ('' = n'importe laquelle)
 let installation = null;   // événement beforeinstallprompt (bouton Installer l'app)
+let invitationRecue = null; // lien d'invitation ouvert dans Chrome sur Android : { inv, code } -> écran « Rejoindre »
+let apkNouveau = null;     // nouvel APK publié : { version }
+let apkInstalle = '';      // version de l'APK installé ('' hors de l'APK)
 
 // ------------------------------------------------------------------ outils
 
@@ -133,7 +137,8 @@ function afficher() {
   const feuille = racine.querySelector('.feuille');
   const yFeuille = feuille ? feuille.scrollTop : 0;
   racine.replaceChildren();
-  if (!config.configure) racine.append(ecranConfiguration());
+  if (invitationRecue) racine.append(ecranRejoindre());
+  else if (!config.configure) racine.append(ecranConfiguration());
   else if (!config.moi) racine.append(ecranPrenom());
   else {
     if (flyerOuvert) racine.append(ecranCirculaire());
@@ -171,7 +176,9 @@ function fermerDessus() {
   else if (fenetre) fenetre = null;
   else if (detailId) detailId = null;
   else if (flyerOuvert) { flyerOuvert = null; seulementChangements = false; }
+  else return false;
   afficher();
+  return true;
 }
 
 function entete(titre, retour) {
@@ -214,6 +221,23 @@ function ecranConfiguration() {
       connecter(inv);
     } }, 'Continuer'));
 }
+
+/** Lien d'invitation ouvert dans Chrome sur un téléphone Android : installer l'app, puis l'ouvrir avec l'invitation. */
+function ecranRejoindre() {
+  const { inv, code } = invitationRecue;
+  return h('main', { class: 'accueil' },
+    h('div', { class: 'logo' }, '🛒'),
+    h('h1', {}, 'Rejoindre la liste d\'épicerie'),
+    h('p', {}, 'Deux étapes :'),
+    h('a', { class: 'principal', href: LIEN_APK }, '1. Télécharger l\'app Épicerie'),
+    h('p', { class: 'petit' }, 'Ouvre le fichier téléchargé et installe-le (Android demande d\'autoriser Chrome à installer des apps : accepte). Puis reviens sur cette page.'),
+    h('a', { class: 'principal', href: lienOuvrirApp(code) }, '2. Ouvrir dans l\'app'),
+    h('p', { class: 'petit' }, 'L\'app s\'ouvre et se connecte toute seule à votre liste.'),
+    h('button', { class: 'lien', onclick: () => { invitationRecue = null; connecter(inv); } }, 'Continuer plutôt dans le navigateur'));
+}
+
+/** Code d'invitation (ce qui suit « invite= ») d'un lien, ou ''. */
+const codeInvitation = texte => (String(texte || '').match(/invite=([A-Za-z0-9_-]+)/) || [])[1] || '';
 
 async function connecter(inv) {
   try {
@@ -287,6 +311,7 @@ function ecranListe() {
     entete('Liste d\'épicerie'),
     h('main', { class: 'principal-contenu' },
       bandeauOccupe(),
+      apkNouveau ? h('a', { class: 'alerte douce bandeau-apk', href: LIEN_APK }, '⬆️ Nouvelle version de l\'app (' + apkNouveau.version + ') : touche ici pour l\'installer') : null,
       h('form', { class: 'ajout', onsubmit: e => { e.preventDefault(); ajouterTexte(); } },
         champ,
         h('div', { class: 'ajout-boutons' }, choix, h('button', { type: 'submit', class: 'principal' }, 'Ajouter'))),
@@ -554,7 +579,13 @@ function ecranReglages() {
         h('div', { class: 'deux-boutons' },
           h('button', { class: 'principal', onclick: inviter }, 'Partager le lien'),
           h('button', { class: 'secondaire', onclick: () => { fenetre = 'qr'; afficher(); } }, 'Code QR'))),
-      installation ? h('div', { class: 'ligne-reglage' },
+      apkNouveau ? h('div', { class: 'ligne-reglage' },
+        h('div', {}, h('strong', {}, '⬆️ Nouvelle version de l\'app'), h('div', { class: 'petit' }, 'Version ' + apkNouveau.version + ' (installée : ' + apkInstalle + ').')),
+        h('a', { class: 'principal', href: LIEN_APK }, 'Installer')) : null,
+      estAndroidNavigateur() ? h('div', { class: 'ligne-reglage' },
+        h('div', {}, h('strong', {}, 'App Android'), h('div', { class: 'petit' }, 'Télécharge l\'app Épicerie (APK).')),
+        h('a', { class: 'secondaire', href: LIEN_APK }, 'Télécharger')) : null,
+      installation && !estAndroidNavigateur() ? h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Installer l\'app'), h('div', { class: 'petit' }, 'Icône sur l\'écran d\'accueil.')),
         h('button', { class: 'secondaire', onclick: installer }, 'Installer')) : null,
       h('div', { class: 'ligne-reglage' },
@@ -563,12 +594,12 @@ function ecranReglages() {
           if (!confirm('Déconnecter ce téléphone ? Il faudra le lien d\'invitation pour revenir.')) return;
           config.oublier(); location.reload();
         } }, 'Déconnecter')),
-      h('p', { class: 'pied' }, VERSION_APP + ' · circulaires : Flipp')));
+      h('p', { class: 'pied' }, VERSION_APP + (apkInstalle ? ' · Android ' + apkInstalle : '') + ' · circulaires : Flipp')));
 }
 
 async function inviter() {
   const lien = lienInvitation();
-  const texte = 'Rejoins notre liste d\'épicerie avec ce lien :';
+  const texte = 'Rejoins notre liste d\'épicerie : ouvre ce lien sur ton téléphone (il installe l\'app Épicerie) :';
   try {
     if (navigator.share) await navigator.share({ title: 'Épicerie', text: texte, url: lien });
     else { await navigator.clipboard.writeText(lien); toast('Lien copié ✓'); }
@@ -741,15 +772,24 @@ async function charger() {
 
 function demarrer() {
   const inv = lireInvitation(location.hash);
+  const code = codeInvitation(location.hash);
   if (location.hash) history.replaceState(null, '', location.pathname);
+  // Sur Android dans Chrome, le lien d'invitation propose d'abord l'app (APK).
+  if (inv && estAndroidNavigateur()) invitationRecue = { inv, code };
   construireRabais();
   afficher();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installation = e; });
-  if (inv) connecter(inv);
+  if (inv && !invitationRecue) connecter(inv);
   else if (config.configure) charger();
+  // Dans l'APK : bouton Retour, liens epicerie://rejoindre?invite=…, nouvel APK publié.
+  brancherAndroid({
+    retour: () => fermerDessus(),
+    lien: url => { const i = lireInvitation(url); if (i) connecter(i); }
+  });
+  versionApk().then(v => { apkInstalle = v; return nouvelApk(); }).then(n => { if (n) { apkNouveau = n; afficher(); } });
 
   window.addEventListener('online', charger);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') charger(); });
