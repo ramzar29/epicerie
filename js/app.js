@@ -5,7 +5,7 @@ import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 
-const VERSION_APP = 'Épicerie · v0.2.3';
+const VERSION_APP = 'Épicerie · v0.3.0';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -20,6 +20,9 @@ let vueFlyer = 'pages'; // 'articles' | 'pages'
 let seulementChangements = false; // circulaire à venir : seulement nouveaux et baisses
 let detailId = null;       // article de la liste ouvert
 let fenetre = null;        // 'reglages' | 'qr' | null
+let zoom = null;           // page agrandie : { flyerId, index }
+let zoomEtat = { s: 1, tx: 0, ty: 0 }; // agrandissement et déplacement de la page agrandie
+let nbCartes = 40;         // onglet Articles : cartes affichées (on en ajoute en faisant défiler)
 let saisie = '';           // case « Ajouter un article »
 let magasinSaisie = '';    // épicerie choisie pour l'ajout ('' = n'importe laquelle)
 let installation = null;   // événement beforeinstallprompt (bouton Installer l'app)
@@ -87,6 +90,7 @@ function circulairesParId() {
 
 /** Transforme les tableaux compacts du serveur en articles utilisables (une seule fois par réception). */
 function construireRabais() {
+  offresMemo.clear();
   const brut = cacheRabais.get();
   const circ = circulairesParId();
   rabais = [];
@@ -114,7 +118,15 @@ function chercher(texte, { aVenir = false, magasin = '' } = {}) {
 }
 
 /** Meilleures offres pour un article de la liste (en cours, à venir, et dans son épicerie). */
+// Meilleures offres déjà calculées (vidé quand les circulaires changent).
+const offresMemo = new Map();
 function offres(a) {
+  const cle = [a.id, a.nom, a.recherche, a.magasin, a.itemId].join('|');
+  if (!offresMemo.has(cle)) offresMemo.set(cle, calculerOffres(a));
+  return offresMemo.get(cle);
+}
+
+function calculerOffres(a) {
   const q = a.recherche || a.nom;
   const cours = chercher(q);
   const venir = chercher(q, { aVenir: true });
@@ -136,6 +148,118 @@ function articleOuvert() { return donnees.liste.find(a => a.id === detailId) || 
 const magasinsActifs = () => (donnees.magasins || []).filter(m => m.actif).map(m => m.nom).sort((a, b) => a.localeCompare(b, 'fr'));
 
 // ------------------------------------------------------------------ affichage
+
+// ------------------------------------------------------------------ Page agrandie (zoom)
+
+/**
+ * Page en plein écran : deux doigts pour agrandir, un doigt pour déplacer, toucher deux fois pour agrandir/réduire.
+ * Toucher un article l'ajoute (ou propose de le retirer), comme dans la liste des pages. Une image plus fine est
+ * ajoutée par-dessus dès qu'on agrandit.
+ */
+function ecranZoom() {
+  const c = circulairesParId().get(zoom.flyerId);
+  const pages = (c && c.pages) || [];
+  const p = pages[zoom.index];
+  if (!p) { zoom = null; return null; }
+  const articles = rabais.filter(r => r.flyerId === c.flyerId);
+  const base = pageEnTuiles(c, p, articles, { prefixe: 'zoom|' });
+  const contenu = h('div', { class: 'zoom-contenu' }, base);
+  const scene = h('div', { class: 'zoom-scene' }, contenu);
+  let fine = null;
+  const ajouterFine = () => {
+    if (fine || zoomEtat.s < 1.4) return;
+    fine = pageEnTuiles(c, p, [], { qualite: 2.5, prefixe: 'zoom|' });
+    if (fine) { fine.classList.add('zoom-fine'); contenu.append(fine); }
+    else fine = true;
+  };
+  const borner = () => {
+    const W = scene.clientWidth, H = scene.clientHeight;
+    const cw = contenu.offsetWidth * zoomEtat.s, ch = contenu.offsetHeight * zoomEtat.s;
+    zoomEtat.tx = cw <= W ? (W - cw) / 2 : Math.min(0, Math.max(W - cw, zoomEtat.tx));
+    zoomEtat.ty = ch <= H ? (H - ch) / 2 : Math.min(0, Math.max(H - ch, zoomEtat.ty));
+  };
+  const appliquer = () => {
+    borner();
+    contenu.style.transform = `translate(${zoomEtat.tx}px, ${zoomEtat.ty}px) scale(${zoomEtat.s})`;
+    ajouterFine();
+  };
+  // Agrandir de facteur f autour du point (x, y) de l'écran.
+  const agrandir = (s, x, y) => {
+    s = Math.min(6, Math.max(1, s));
+    const px = (x - zoomEtat.tx) / zoomEtat.s, py = (y - zoomEtat.ty) / zoomEtat.s;
+    zoomEtat = { s, tx: x - px * s, ty: y - py * s };
+    appliquer();
+  };
+
+  // Gestes (pointer events : doigts et souris).
+  const doigts = new Map();
+  let depart = null, glisse = false, minuterie = null, dernierTap = null;
+  const point = e => { const r = scene.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const noter = () => {
+    const pts = [...doigts.values()];
+    depart = { ...zoomEtat, pts };
+  };
+  scene.addEventListener('pointerdown', e => {
+    if (!doigts.size) glisse = false;
+    doigts.set(e.pointerId, point(e));
+    noter();
+  });
+  scene.addEventListener('pointermove', e => {
+    if (!doigts.has(e.pointerId) || !depart) return;
+    doigts.set(e.pointerId, point(e));
+    const pts = [...doigts.values()];
+    if (pts.length === 1 && depart.pts.length === 1) {
+      const dx = pts[0].x - depart.pts[0].x, dy = pts[0].y - depart.pts[0].y;
+      if (!glisse && Math.hypot(dx, dy) < 8) return;
+      glisse = true;
+      zoomEtat = { s: depart.s, tx: depart.tx + dx, ty: depart.ty + dy };
+      appliquer();
+    } else if (pts.length >= 2 && depart.pts.length >= 2) {
+      glisse = true;
+      const d0 = Math.hypot(depart.pts[0].x - depart.pts[1].x, depart.pts[0].y - depart.pts[1].y) || 1;
+      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const m0 = { x: (depart.pts[0].x + depart.pts[1].x) / 2, y: (depart.pts[0].y + depart.pts[1].y) / 2 };
+      const m = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      const s = Math.min(6, Math.max(1, depart.s * d / d0));
+      const px = (m0.x - depart.tx) / depart.s, py = (m0.y - depart.ty) / depart.s;
+      zoomEtat = { s, tx: m.x - px * s, ty: m.y - py * s };
+      appliquer();
+    }
+  });
+  const lever = e => { doigts.delete(e.pointerId); noter(); };
+  scene.addEventListener('pointerup', lever);
+  scene.addEventListener('pointercancel', lever);
+  scene.addEventListener('wheel', e => { e.preventDefault(); const q = point(e); agrandir(zoomEtat.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), q.x, q.y); }, { passive: false });
+  // Toucher : on attend un instant pour savoir si c'est un double toucher (agrandir) ou un toucher simple (article).
+  scene.addEventListener('click', e => {
+    e.stopPropagation(); e.preventDefault();
+    if (glisse) return;
+    const q = point(e);
+    if (minuterie && dernierTap && Math.hypot(q.x - dernierTap.x, q.y - dernierTap.y) < 40) {
+      clearTimeout(minuterie); minuterie = null; dernierTap = null;
+      if (zoomEtat.s > 1.3) agrandir(1, q.x, q.y); else agrandir(2.5, q.x, q.y);
+      return;
+    }
+    const zone = e.target.closest && e.target.closest('.zone-article');
+    dernierTap = q;
+    clearTimeout(minuterie);
+    minuterie = setTimeout(() => { minuterie = null; dernierTap = null; if (zone && zone._rabais) ajouterRabais(zone._rabais); }, 280);
+  }, true);
+
+  const aller = i => { zoom = { flyerId: c.flyerId, index: i }; zoomEtat = { s: 1, tx: 0, ty: 0 }; afficher(); };
+  const fermer = () => { zoom = null; afficher(); };
+  const ecran = h('div', { class: 'zoom', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Page ' + p.page + ' agrandie' },
+    h('div', { class: 'zoom-barre' },
+      h('button', { class: 'icone', 'aria-label': 'Page précédente', disabled: zoom.index === 0, onclick: () => aller(zoom.index - 1) }, '‹'),
+      h('span', {}, 'Page ' + (zoom.index + 1) + ' / ' + pages.length),
+      h('button', { class: 'icone', 'aria-label': 'Page suivante', disabled: zoom.index >= pages.length - 1, onclick: () => aller(zoom.index + 1) }, '›'),
+      h('button', { class: 'icone', 'aria-label': 'Réduire', onclick: () => agrandir(zoomEtat.s / 1.5, scene.clientWidth / 2, scene.clientHeight / 2) }, '−'),
+      h('button', { class: 'icone', 'aria-label': 'Agrandir', onclick: () => agrandir(zoomEtat.s * 1.5, scene.clientWidth / 2, scene.clientHeight / 2) }, '+'),
+      h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+    scene);
+  requestAnimationFrame(appliquer);
+  return ecran;
+}
 
 // Couleur du contour des articles déjà dans la liste (réglage de ce téléphone).
 const COULEURS = [['Bleu', '#0057ff'], ['Rose', '#ff1f8f'], ['Violet', '#7a2cff'], ['Noir', '#111111'], ['Orange', '#ff7a00'], ['Vert', '#1f9d55']];
@@ -160,8 +284,9 @@ function afficher() {
     if (detailId && articleOuvert()) racine.append(ecranArticle());
     if (fenetre === 'reglages') racine.append(ecranReglages());
     if (fenetre === 'qr') racine.append(ecranQR(lienInvitation()));
+    if (zoom && flyerOuvert) racine.append(ecranZoom());
   }
-  document.body.classList.toggle('bloque', !!(detailId || fenetre));
+  document.body.classList.toggle('bloque', !!(detailId || fenetre || zoom));
   window.scrollTo(0, y);
   const nouvelle = racine.querySelector('.feuille');
   if (nouvelle && feuille) nouvelle.scrollTop = yFeuille;
@@ -175,7 +300,7 @@ function afficher() {
 // Bouton Retour du téléphone : ferme la fiche, la fenêtre ou la circulaire ouverte (comme ←/✕).
 let etapeRetour = false, ignorerRetour = false;
 function synchroniserRetour() {
-  const ouverte = !!(detailId || fenetre || flyerOuvert);
+  const ouverte = !!(detailId || fenetre || flyerOuvert || zoom);
   if (ouverte && !etapeRetour) { history.pushState({ feuille: true }, ''); etapeRetour = true; }
   else if (!ouverte && etapeRetour) { etapeRetour = false; ignorerRetour = true; history.back(); }
 }
@@ -186,10 +311,11 @@ window.addEventListener('popstate', () => {
   fermerDessus();
 });
 function fermerDessus() {
-  if (fenetre === 'qr') fenetre = 'reglages';
+  if (zoom) zoom = null;
+  else if (fenetre === 'qr') fenetre = 'reglages';
   else if (fenetre) fenetre = null;
   else if (detailId) detailId = null;
-  else if (flyerOuvert) { flyerOuvert = null; seulementChangements = false; }
+  else if (flyerOuvert) { flyerOuvert = null; zoom = null; seulementChangements = false; }
   else return false;
   afficher();
   return true;
@@ -426,10 +552,10 @@ function ecranArticle() {
       h('p', { class: 'petit' }, 'Ex. « beurre » ou « lait 2% ». Vide = le nom de l\'article.'),
       h('label', { class: 'etiquette-champ' }, 'Épicerie', magasin),
       h('button', { class: 'principal large', onclick: async () => {
-        await action('modifier', { id: a.id, nom: nom.value, recherche: recherche.value, magasin: magasin.value }, rep => {
+        const rep = await action('modifier', { id: a.id, nom: nom.value, recherche: recherche.value, magasin: magasin.value }, rep => {
           Object.assign(a, rep.article);
-          toast('Enregistré ✓');
         });
+        if (rep) { detailId = null; afficher(); }
       } }, 'Enregistrer'),
       liste('Cette semaine', o.cours, 'Aucun rabais trouvé dans les circulaires en cours.'),
       (donnees.circulaires || []).some(c => estAVenir(c)) ? liste('Circulaires à venir', o.venir, 'Rien de trouvé dans les circulaires à venir.') : null,
@@ -474,7 +600,7 @@ function listeCirculaires(liste) {
   }
   const logos = new Map((donnees.magasins || []).map(m => [m.nom, m.logo]));
   return h('div', {}, [...liste].sort((a, b) => a.magasin.localeCompare(b.magasin, 'fr') || b.nbArticles - a.nbArticles).map(c =>
-    h('button', { class: 'carte carte-circulaire', onclick: () => { flyerOuvert = c.flyerId; vueFlyer = 'pages'; window.scrollTo(0, 0); afficher(); } },
+    h('button', { class: 'carte carte-circulaire', onclick: () => { flyerOuvert = c.flyerId; vueFlyer = 'pages'; nbCartes = 40; window.scrollTo(0, 0); afficher(); } },
       imageSure(logos.get(c.magasin)) ? h('img', { class: 'logo-magasin', src: logos.get(c.magasin), alt: '' }) : h('span', { class: 'logo-magasin' }),
       h('span', { class: 'carte-texte' },
         h('span', { class: 'nom-article' }, c.magasin),
@@ -485,7 +611,7 @@ function listeCirculaires(liste) {
 
 function ecranCirculaire() {
   const c = circulairesParId().get(flyerOuvert);
-  const retour = () => { flyerOuvert = null; seulementChangements = false; afficher(); };
+  const retour = () => { flyerOuvert = null; zoom = null; seulementChangements = false; afficher(); };
   if (!c) { flyerOuvert = null; return h('div', {}, entete('Circulaire', retour), h('p', { class: 'vide' }, 'Cette circulaire n\'est plus disponible.')); }
   const tousArticles = rabais.filter(r => r.flyerId === c.flyerId);
   let articles = tousArticles;
@@ -517,9 +643,11 @@ function ecranCirculaire() {
           onclick: () => { seulementChangements = !seulementChangements; afficher(); } }, 'Nouveaux et baisses (' + changement.size + ')') : null),
       vueFlyer === 'pages' && pages.length
         ? h('div', {}, h('p', { class: 'petit' }, 'Touche un article sur la page pour l\'ajouter à la liste.'),
-            h('div', { class: 'pages' }, pages.map(p => pageEnTuiles(c, p, tousArticles))))
-        : h('div', { class: 'grille' }, articles.length ? articles.map(r => carteRabais(r, changement.get(r.itemId)))
-          : h('p', { class: 'vide' }, seulementChangements ? 'Rien de nouveau ni de moins cher.' : 'Aucun article lu dans cette circulaire.'))));
+            h('div', { class: 'pages' }, pages.map((p, i) => h('div', { class: 'page-cadre' }, pageEnTuiles(c, p, tousArticles),
+              h('button', { class: 'loupe', 'aria-label': 'Agrandir la page ' + p.page,
+                onclick: () => { zoom = { flyerId: c.flyerId, index: i }; zoomEtat = { s: 1, tx: 0, ty: 0 }; afficher(); } }, '🔍')))))
+        : articles.length ? grilleArticles(articles, changement)
+          : h('p', { class: 'vide' }, seulementChangements ? 'Rien de nouveau ni de moins cher.' : 'Aucun article lu dans cette circulaire.')));
 }
 
 /**
@@ -532,18 +660,26 @@ function ecranCirculaire() {
 // des centaines de tuiles à chaque toucher). Seules les zones touchables sont refaites.
 const pagesDessinees = new Map();
 
-function pageEnTuiles(c, p, articles = []) {
+/**
+ * qualite : 1 = taille de l'écran ; 2 = deux fois plus fin (page agrandie). Renvoie null si la qualité demandée
+ * n'existe pas (circulaire déjà à sa meilleure image). prefixe : copie séparée (page agrandie).
+ */
+function pageEnTuiles(c, p, articles = [], { qualite = 1, prefixe = '' } = {}) {
   const res = c.resolutions || [];
   if (!/^flyers\/[\w-]+\/$/.test(c.chemin || '') || !res.length || !c.hauteur) return null;
   const largeur = p.d - p.g, hauteur = p.h - p.b;
-  const voulu = Math.min(window.innerWidth * (window.devicePixelRatio || 1), 1100);
-  let niveau = res.length - 1;
-  for (let i = 0; i < res.length; i++) if (largeur / res[i] >= voulu) { niveau = i; break; }
+  const niveauPour = q => {
+    const voulu = Math.min(window.innerWidth * (window.devicePixelRatio || 1), 1100) * q;
+    for (let i = 0; i < res.length; i++) if (largeur / res[i] >= voulu) return i;
+    return res.length - 1; // la plus grande image (les niveaux vont de la plus petite à la plus grande)
+  };
+  const niveau = niveauPour(qualite);
+  if (qualite > 1 && niveau === niveauPour(1)) return null;
   const r = res[niveau];
   // Page en pixels du niveau : x de gauche à droite, y mesuré depuis le bas de la grande image.
   const x0 = p.g / r, x1 = p.d / r, bas = (p.b + c.hauteur) / r, haut = (p.h + c.hauteur) / r;
   const kx = 100 / (x1 - x0), ky = 100 / (haut - bas);
-  const cle = c.chemin + '|' + p.page + '|' + niveau;
+  const cle = prefixe + c.chemin + '|' + p.page + '|' + niveau;
   let page = pagesDessinees.get(cle);
   if (!page) {
   const tuiles = [];
@@ -564,13 +700,45 @@ function pageEnTuiles(c, p, articles = []) {
     const gauche = Math.max(g, p.g), droite = Math.min(d, p.d), haut2 = Math.min(zh, p.h), bas2 = Math.max(zb, p.b);
     if (droite - gauche < 5 || haut2 - bas2 < 5) continue; // pas sur cette page
     const dejaLa = estDansListe(r);
-    zones.push(h('button', { class: 'zone-article' + (dejaLa ? ' deja' : ''), 'aria-label': r.titre + (r.prix ? ', ' + textePrixCourt(r) : ''),
+    const zone = h('button', { class: 'zone-article' + (dejaLa ? ' deja' : ''), 'aria-label': r.titre + (r.prix ? ', ' + textePrixCourt(r) : ''),
       title: r.titre, onclick: () => ajouterRabais(r),
-      style: `left:${(gauche - p.g) / largeur * 100}%;top:${(p.h - haut2) / hauteur * 100}%;width:${(droite - gauche) / largeur * 100}%;height:${(haut2 - bas2) / hauteur * 100}%` }));
+      style: `left:${(gauche - p.g) / largeur * 100}%;top:${(p.h - haut2) / hauteur * 100}%;width:${(droite - gauche) / largeur * 100}%;height:${(haut2 - bas2) / hauteur * 100}%` });
+    zone._rabais = r;
+    zones.push(zone);
   }
   page.querySelectorAll('.zone-article').forEach(z => z.remove());
   page.append(...zones);
   return page;
+}
+
+// Cartes déjà dessinées (onglet Articles) : réutilisées, seul « déjà dans la liste » est remis à jour.
+const cartesDessinees = new Map();
+function carteMemo(r, changement) {
+  const cle = r.flyerId + '|' + r.itemId + '|' + (changement ? changement.texte : '');
+  let carte = cartesDessinees.get(cle);
+  if (!carte) {
+    carte = carteRabais(r, changement);
+    if (cartesDessinees.size > 3000) cartesDessinees.clear();
+    cartesDessinees.set(cle, carte);
+  }
+  carte.classList.toggle('deja', estDansListe(r));
+  return carte;
+}
+
+/** Grille de l'onglet Articles : 40 cartes, puis d'autres à mesure qu'on descend. */
+function grilleArticles(articles, changement) {
+  const grille = h('div', { class: 'grille' }, articles.slice(0, nbCartes).map(r => carteMemo(r, changement.get(r.itemId))));
+  if (articles.length <= nbCartes) return grille;
+  const suite = h('div', { class: 'suite-cartes', 'aria-hidden': 'true' });
+  const obs = new IntersectionObserver(entrees => {
+    if (!entrees.some(e => e.isIntersecting)) return;
+    const debut = nbCartes;
+    nbCartes += 60;
+    suite.before(...articles.slice(debut, nbCartes).map(r => carteMemo(r, changement.get(r.itemId))));
+    if (nbCartes >= articles.length) { obs.disconnect(); suite.remove(); }
+  }, { rootMargin: '800px' });
+  obs.observe(suite);
+  return h('div', {}, grille, suite);
 }
 
 function carteRabais(r, changement) {
@@ -581,7 +749,7 @@ function carteRabais(r, changement) {
     r.prix && textePrix(r).sous ? h('span', { class: 'petit' }, textePrix(r).sous) : null,
     h('span', { class: 'carte-rabais-nom' }, r.titre),
     changement ? h('span', { class: changement.classe }, changement.texte) : null,
-    dejaLa ? h('span', { class: 'coche-liste' }, '✓ dans la liste') : null);
+    h('span', { class: 'coche-liste' }, '✓ dans la liste'));
 }
 
 // ------------------------------------------------------------------ Réglages
@@ -721,7 +889,7 @@ function ajouterTexte() {
   const nom = saisie.trim();
   if (!nom) { toast('Écris le nom de l\'article.'); return; }
   saisie = '';
-  ajouter({ nom, magasin: magasinSaisie }).then(r => { if (r) toast('« ' + nom + ' » ajouté ✓'); });
+  ajouter({ nom, magasin: magasinSaisie });
 }
 
 const estDansListe = r => donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
@@ -730,12 +898,11 @@ const estDansListe = r => donnees.liste.some(a => a.itemId === r.itemId && !a.co
 function ajouterRabais(r) {
   const deja = donnees.liste.find(a => a.itemId === r.itemId && !a.coche);
   if (deja) {
-    if (deja.temporaire) { toast('Un instant, ajout en cours…'); return; }
+    if (deja.temporaire) return; // ajout encore en cours
     if (confirm('Retirer « ' + deja.nom + ' » de la liste ?')) supprimer(deja);
     return;
   }
-  ajouter({ nom: r.titre, recherche: rechercheParDefaut(r.nom), magasin: r.magasin, prix: r.prix || '', itemId: r.itemId, image: r.image || '' })
-    .then(x => { if (x) toast('Ajouté à la liste ✓ (' + r.magasin + ')'); });
+  ajouter({ nom: r.titre, recherche: rechercheParDefaut(r.nom), magasin: r.magasin, prix: r.prix || '', itemId: r.itemId, image: r.image || '' });
 }
 
 async function cocher(a, coche) {
@@ -750,8 +917,7 @@ async function supprimer(a) {
   donnees.liste = donnees.liste.filter(x => x !== a);
   afficher();
   const rep = await action('supprimer', { id: a.id, par: config.moi });
-  if (rep) toast('« ' + a.nom + ' » retiré');
-  else charger();
+  if (!rep) charger();
 }
 
 async function viderCoches() {
@@ -759,8 +925,7 @@ async function viderCoches() {
   if (!n || !confirm('Retirer les ' + n + ' articles cochés de la liste ?')) return;
   donnees.liste = donnees.liste.filter(a => !a.coche);
   afficher();
-  if (await action('viderCoches', { par: config.moi })) toast(n + ' article' + (n > 1 ? 's retirés' : ' retiré'));
-  else charger();
+  if (!(await action('viderCoches', { par: config.moi }))) charger();
 }
 
 /** Opérations qui relisent les circulaires (jusqu'à une minute) : magasin, code postal, relire. */
@@ -771,7 +936,6 @@ async function relecture(texte, nom, params) {
   try {
     const rep = await appeler(nom, params);
     await appliquerListe(rep);
-    toast('Circulaires à jour ✓');
   } catch (e) {
     toast(messageErreur(e), 6000);
     charger();
@@ -812,7 +976,11 @@ async function appliquerListe(rep) {
 async function charger() {
   if (!config.configure || chargement) return;
   chargement = true;
-  afficher();
+  const tourner = oui => document.querySelectorAll('[aria-label="Actualiser"]').forEach(b => b.classList.toggle('tourne', oui));
+  tourner(true);
+  const signature = () => JSON.stringify([donnees.liste, donnees.circulaires, donnees.magasins, donnees.codePostal, donnees.luLe,
+    donnees.erreurLecture, donnees.utilisateurs, (cacheRabais.get() || {}).maj]);
+  const avant = signature();
   try {
     const rep = await appeler('liste');
     const temporaires = donnees.liste.filter(a => a.temporaire);
@@ -822,7 +990,8 @@ async function charger() {
     toast(messageErreur(e), 5000);
   } finally {
     chargement = false;
-    afficher();
+    tourner(false);
+    if (signature() !== avant) afficher(); // rien de changé : l'écran reste tel quel (plus rapide, pas de clignotement)
   }
 }
 
@@ -850,7 +1019,7 @@ function demarrer() {
   window.addEventListener('online', charger);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') charger(); });
   // Liste partagée : relire de temps en temps pendant que l'app est ouverte.
-  setInterval(() => { if (document.visibilityState === 'visible' && !detailId && !fenetre && !occupe) charger(); }, 60000);
+  setInterval(() => { if (document.visibilityState === 'visible' && !detailId && !fenetre && !zoom && !occupe) charger(); }, 60000);
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && (fenetre || detailId || flyerOuvert)) fermerDessus(); });
 }
 
