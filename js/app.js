@@ -5,7 +5,7 @@ import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 
-const VERSION_APP = 'Épicerie · v0.2.2';
+const VERSION_APP = 'Épicerie · v0.2.3';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -136,6 +136,13 @@ function articleOuvert() { return donnees.liste.find(a => a.id === detailId) || 
 const magasinsActifs = () => (donnees.magasins || []).filter(m => m.actif).map(m => m.nom).sort((a, b) => a.localeCompare(b, 'fr'));
 
 // ------------------------------------------------------------------ affichage
+
+// Couleur du contour des articles déjà dans la liste (réglage de ce téléphone).
+const COULEURS = [['Bleu', '#0057ff'], ['Rose', '#ff1f8f'], ['Violet', '#7a2cff'], ['Noir', '#111111'], ['Orange', '#ff7a00'], ['Vert', '#1f9d55']];
+const couleurChoisie = () => { const v = localStorage.getItem('epicerie.couleur'); return COULEURS.some(c => c[1] === v) ? v : COULEURS[0][1]; };
+function ecrireCouleur(v) { localStorage.setItem('epicerie.couleur', v); appliquerCouleur(); }
+function appliquerCouleur() { document.documentElement.style.setProperty('--choisi', couleurChoisie()); }
+appliquerCouleur();
 
 function afficher() {
   const y = window.scrollY;
@@ -521,6 +528,10 @@ function ecranCirculaire() {
  * (à ce niveau, l'image fait la grande image ÷ resolutions[niveau]). Les rangées se comptent à partir
  * du BAS de la grande image (rangée 0 = en bas). On prend le niveau le plus petit qui reste net à l'écran.
  */
+// Pages déjà dessinées : on réutilise les mêmes images d'un affichage à l'autre (sinon le téléphone redessine
+// des centaines de tuiles à chaque toucher). Seules les zones touchables sont refaites.
+const pagesDessinees = new Map();
+
 function pageEnTuiles(c, p, articles = []) {
   const res = c.resolutions || [];
   if (!/^flyers\/[\w-]+\/$/.test(c.chemin || '') || !res.length || !c.hauteur) return null;
@@ -532,6 +543,9 @@ function pageEnTuiles(c, p, articles = []) {
   // Page en pixels du niveau : x de gauche à droite, y mesuré depuis le bas de la grande image.
   const x0 = p.g / r, x1 = p.d / r, bas = (p.b + c.hauteur) / r, haut = (p.h + c.hauteur) / r;
   const kx = 100 / (x1 - x0), ky = 100 / (haut - bas);
+  const cle = c.chemin + '|' + p.page + '|' + niveau;
+  let page = pagesDessinees.get(cle);
+  if (!page) {
   const tuiles = [];
   for (let col = Math.floor(x0 / 256); col * 256 < x1; col++) {
     for (let rang = Math.floor(bas / 256); rang * 256 < haut; rang++) {
@@ -540,21 +554,27 @@ function pageEnTuiles(c, p, articles = []) {
         style: `left:${(col * 256 - x0) * kx}%;top:${(haut - (rang + 1) * 256) * ky}%;width:${256 * kx}%;height:${256 * ky}%` }));
     }
   }
+  page = h('div', { class: 'page-circulaire', 'aria-label': 'Page ' + p.page, style: `aspect-ratio:${largeur}/${hauteur}` }, tuiles);
+  if (pagesDessinees.size > 120) pagesDessinees.clear();
+  pagesDessinees.set(cle, page);
+  }
   // Zones touchables : une par article de la page (rectangles en coordonnées de la grande image, comme la page).
   const zones = [];
   for (const r of articles) for (const [g, d, zh, zb] of r.zones || []) {
     const gauche = Math.max(g, p.g), droite = Math.min(d, p.d), haut2 = Math.min(zh, p.h), bas2 = Math.max(zb, p.b);
     if (droite - gauche < 5 || haut2 - bas2 < 5) continue; // pas sur cette page
-    const dejaLa = donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
+    const dejaLa = estDansListe(r);
     zones.push(h('button', { class: 'zone-article' + (dejaLa ? ' deja' : ''), 'aria-label': r.titre + (r.prix ? ', ' + textePrixCourt(r) : ''),
       title: r.titre, onclick: () => ajouterRabais(r),
       style: `left:${(gauche - p.g) / largeur * 100}%;top:${(p.h - haut2) / hauteur * 100}%;width:${(droite - gauche) / largeur * 100}%;height:${(haut2 - bas2) / hauteur * 100}%` }));
   }
-  return h('div', { class: 'page-circulaire', 'aria-label': 'Page ' + p.page, style: `aspect-ratio:${largeur}/${hauteur}` }, tuiles, zones);
+  page.querySelectorAll('.zone-article').forEach(z => z.remove());
+  page.append(...zones);
+  return page;
 }
 
 function carteRabais(r, changement) {
-  const dejaLa = donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
+  const dejaLa = estDansListe(r);
   return h('button', { class: 'carte-rabais' + (dejaLa ? ' deja' : ''), onclick: () => ajouterRabais(r) },
     imageSure(r.image) ? h('img', { src: r.image, alt: '', loading: 'lazy' }) : h('span', { class: 'sans-image' }, '🛒'),
     h('span', { class: 'carte-rabais-prix' }, r.prix ? textePrix(r).principal : 'Voir page ' + r.page),
@@ -580,6 +600,12 @@ function ecranReglages() {
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Prénom'), h('div', { class: 'petit' }, config.moi)),
         h('button', { class: 'secondaire', onclick: () => { config.moi = null; fenetre = null; afficher(); } }, 'Changer')),
+      h('div', { class: 'ligne-reglage empile' },
+        h('div', {}, h('strong', {}, 'Couleur des articles choisis'),
+          h('div', { class: 'petit' }, 'Contour des articles déjà dans la liste, sur les pages des circulaires (ce téléphone seulement).')),
+        h('div', { class: 'choix-couleurs' }, COULEURS.map(([nom, val]) => h('button', {
+          class: 'choix-couleur' + (couleurChoisie() === val ? ' active' : ''), style: `--c:${val}`, 'aria-label': nom, 'aria-pressed': String(couleurChoisie() === val),
+          onclick: () => { ecrireCouleur(val); afficher(); } }, h('span', {}), nom)))),
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Code postal'), h('div', { class: 'petit' }, 'Pour trouver les circulaires de ta région (commun à toute la famille).')),
         h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCodePostal(code.value); } },
@@ -698,8 +724,16 @@ function ajouterTexte() {
   ajouter({ nom, magasin: magasinSaisie }).then(r => { if (r) toast('« ' + nom + ' » ajouté ✓'); });
 }
 
+const estDansListe = r => donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
+
+/** Toucher un article de circulaire : l'ajoute, ou propose de le retirer s'il est déjà dans la liste. */
 function ajouterRabais(r) {
-  if (donnees.liste.some(a => a.itemId === r.itemId && !a.coche)) { toast('Déjà dans la liste'); return; }
+  const deja = donnees.liste.find(a => a.itemId === r.itemId && !a.coche);
+  if (deja) {
+    if (deja.temporaire) { toast('Un instant, ajout en cours…'); return; }
+    if (confirm('Retirer « ' + deja.nom + ' » de la liste ?')) supprimer(deja);
+    return;
+  }
   ajouter({ nom: r.titre, recherche: rechercheParDefaut(r.nom), magasin: r.magasin, prix: r.prix || '', itemId: r.itemId, image: r.image || '' })
     .then(x => { if (x) toast('Ajouté à la liste ✓ (' + r.magasin + ')'); });
 }

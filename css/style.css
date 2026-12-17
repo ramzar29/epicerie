@@ -342,8 +342,16 @@ input[type=search] {
 .page-circulaire { position: relative; overflow: hidden; width: 100%; background: #fff; border-radius: 8px; }
 .page-circulaire img { position: absolute; display: block; max-width: none; }
 .zone-article { position: absolute; padding: 0; margin: 0; min-height: 0; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
-.zone-article:active { background: rgba(31, 122, 69, .25); }
-.zone-article.deja { outline: 3px solid var(--accent); outline-offset: -3px; background: rgba(31, 122, 69, .08); }
+.zone-article:active { background: rgba(0, 0, 0, .2); }
+.zone-article.deja { outline: 4px solid var(--choisi, #0057ff); outline-offset: -4px;
+  background: color-mix(in srgb, var(--choisi, #0057ff) 15%, transparent); }
+.zone-article.deja::after { content: '✓'; position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--choisi, #0057ff); color: #fff; font: 700 14px/22px system-ui, sans-serif; text-align: center; }
+.choix-couleurs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.choix-couleur { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px 0 8px; border-radius: 18px;
+  border: 1px solid var(--ligne); background: var(--surface); color: inherit; font: inherit; font-size: 14px; }
+.choix-couleur span { width: 18px; height: 18px; border-radius: 50%; background: var(--c); }
+.choix-couleur.active { border: 2px solid var(--c); font-weight: 700; }
 
 /* Réglages */
 .liste-magasins { display: grid; max-height: 46vh; overflow-y: auto; border: 1px solid var(--ligne); border-radius: 12px; padding: 0 10px; }
