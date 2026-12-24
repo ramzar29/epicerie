@@ -4,8 +4,9 @@ import { mots, separerNom, rechercheParDefaut, indexer, correspond, normaliser }
 import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
+import { lireImage, proposer, MOTEURS } from './photo.js';
 
-const VERSION_APP = 'Épicerie · v0.3.2';
+const VERSION_APP = 'Épicerie · v0.4.0';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -19,7 +20,8 @@ let flyerOuvert = null;    // id de la circulaire ouverte
 let vueFlyer = 'pages'; // 'articles' | 'pages'
 let seulementChangements = false; // circulaire à venir : seulement nouveaux et baisses
 let detailId = null;       // article de la liste ouvert
-let fenetre = null;        // 'reglages' | 'qr' | null
+let fenetre = null;        // 'reglages' | 'qr' | 'photo' | null
+let photo = null;          // fenêtre Photo : { etape: 'choix' | 'lecture' | 'resultat', moteur, articles: [{ t, coche, raison }] }
 let zoomPages = 1;         // agrandissement de la liste des pages (1 à 5), remis à 1 en ouvrant une circulaire
 let gauchePages = 0;       // défilement gauche-droite de la liste des pages agrandie
 let nbCartes = 40;         // onglet Articles : cartes affichées (on en ajoute en faisant défiler)
@@ -172,6 +174,7 @@ function afficher() {
     if (detailId && articleOuvert()) racine.append(ecranArticle());
     if (fenetre === 'reglages') racine.append(ecranReglages());
     if (fenetre === 'qr') racine.append(ecranQR(lienInvitation()));
+    if (fenetre === 'photo' && photo) racine.append(ecranPhoto());
   }
   document.body.classList.toggle('bloque', !!(detailId || fenetre));
   const pz = racine.querySelector('.pages-zoom');
@@ -201,7 +204,7 @@ window.addEventListener('popstate', () => {
 });
 function fermerDessus() {
   if (fenetre === 'qr') fenetre = 'reglages';
-  else if (fenetre) fenetre = null;
+  else if (fenetre) { fenetre = null; photo = null; }
   else if (detailId) detailId = null;
   else if (flyerOuvert) { flyerOuvert = null; seulementChangements = false; }
   else return false;
@@ -342,7 +345,10 @@ function ecranListe() {
       apkNouveau ? h('a', { class: 'alerte douce bandeau-apk', href: LIEN_APK }, '⬆️ Nouvelle version de l\'app (' + apkNouveau.version + ') : touche ici pour l\'installer') : null,
       h('form', { class: 'ajout', onsubmit: e => { e.preventDefault(); ajouterTexte(); } },
         champ,
-        h('div', { class: 'ajout-boutons' }, choix, h('button', { type: 'submit', class: 'principal' }, 'Ajouter'))),
+        h('div', { class: 'ajout-boutons' }, choix,
+          h('button', { type: 'button', class: 'secondaire bouton-photo', 'aria-label': 'Ajouter depuis une photo', title: 'Ajouter depuis une photo',
+            onclick: () => { photo = { etape: 'choix' }; fenetre = 'photo'; afficher(); } }, '📷'),
+          h('button', { type: 'submit', class: 'principal' }, 'Ajouter'))),
       suggestions,
       bandeauAVenir(aFaire),
       !donnees.liste.length ? h('p', { class: 'vide' }, 'La liste est vide. Ajoute un article ci-dessus, ou touche un article dans une circulaire.') : null,
@@ -814,6 +820,100 @@ function ecranQR(lien) {
       h('button', { class: 'secondaire', onclick: fermer }, 'Retour')));
 }
 
+// ------------------------------------------------------------------ Photo d'une liste
+
+/** Fenêtre Photo : choisir l'image, lecture en cours, puis « Articles trouvés ». */
+function ecranPhoto() {
+  const fermer = () => { photo = null; fenetre = null; afficher(); };
+  const corps = [];
+  if (photo.etape === 'choix') {
+    corps.push(h('h2', {}, 'Ajouter depuis une photo'),
+      h('div', { class: 'grille-choix' },
+        h('button', { class: 'choix', onclick: () => choisirImage(true) }, h('span', { class: 'gros' }, '📷'), 'Prendre une photo'),
+        h('button', { class: 'choix', onclick: () => choisirImage(false) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir une image')),
+      h('p', { class: 'petit' }, 'Une liste écrite, imprimée ou une capture d\'écran (texto, notes…). Tu pourras corriger avant d\'ajouter.'),
+      h('p', { class: 'petit' }, '🔒 La photo reste sur ce téléphone et n\'est pas gardée.'));
+  } else if (photo.etape === 'lecture') {
+    corps.push(h('h2', {}, 'Lecture de la photo'),
+      h('div', { class: 'lecture-photo' }, h('div', { class: 'logo' }, '🔎'),
+        h('p', { id: 'photo-statut', class: 'petit centre' }, photo.statut || 'Préparation de l\'image…'),
+        h('div', { class: 'barre-photo' }, h('span', { id: 'photo-barre', style: 'width:' + (photo.pct || 5) + '%' })),
+        photo.moteur ? h('p', { class: 'petit centre' }, MOTEURS[photo.moteur]) : null,
+        photo.moteur === 'secours' ? h('p', { class: 'petit centre' }, 'La première fois, l\'app télécharge le module de lecture (environ 10 Mo). Ensuite, c\'est plus rapide.') : null),
+      h('button', { class: 'secondaire large', onclick: fermer }, 'Annuler'));
+  } else {
+    const a = photo.articles;
+    const nb = () => a.filter(x => x.coche && x.t.trim()).length;
+    const bouton = h('button', { class: 'principal large', onclick: () => ajouterPhoto() });
+    const majBouton = () => { const n = nb(); bouton.textContent = n ? 'Ajouter (' + n + ')' : 'Rien à ajouter'; bouton.disabled = !n; };
+    majBouton();
+    corps.push(h('h2', {}, 'Articles trouvés'),
+      a.length
+        ? h('p', { class: 'petit' }, 'Décoche ce qui n\'est pas un article, touche un nom pour le corriger.' + (magasinSaisie ? ' Épicerie : ' + magasinSaisie + '.' : ''))
+        : h('p', { class: 'vide' }, 'Aucun texte lisible sur cette image. Essaie une photo plus nette, bien éclairée, ou une capture d\'écran.'),
+      h('div', { class: 'liste-photo' }, a.map(x => h('div', { class: 'ligne-photo' + (x.coche ? '' : ' decochee') },
+        h('input', { type: 'checkbox', class: 'case', checked: x.coche, 'aria-label': 'Ajouter ' + x.t,
+          onchange: e => { x.coche = e.target.checked; e.target.parentNode.classList.toggle('decochee', !x.coche); majBouton(); } }),
+        h('input', { type: 'text', value: x.t, maxlength: 80, 'aria-label': 'Nom de l\'article',
+          oninput: e => { x.t = e.target.value; majBouton(); } }),
+        x.raison ? h('span', { class: 'petit raison' }, x.raison) : null))),
+      h('p', { class: 'petit' }, MOTEURS[photo.moteur] || ''),
+      h('div', { class: 'boutons-photo' },
+        h('button', { class: 'secondaire', onclick: () => { photo = { etape: 'choix' }; afficher(); } }, 'Autre photo'), bouton));
+  }
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
+      h('div', { class: 'feuille-entete' }, corps.shift(),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      ...corps));
+}
+
+/** Ouvre l'appareil photo ou le choix d'image (doit se faire pendant le toucher). */
+function choisirImage(camera) {
+  const entree = h('input', { type: 'file', accept: 'image/*', capture: camera ? 'environment' : null, style: 'display:none' });
+  document.body.append(entree);
+  entree.addEventListener('change', () => {
+    const fichier = entree.files && entree.files[0];
+    entree.remove();
+    if (!fichier) return;
+    if (!fichier.type.startsWith('image/')) { toast(fichier.type === 'application/pdf' ? 'PDF refusé : fais plutôt une capture d\'écran.' : 'Ce fichier n\'est pas une image.'); return; }
+    lirePhoto(fichier);
+  });
+  entree.click();
+}
+
+async function lirePhoto(fichier) {
+  const moi = photo = { etape: 'lecture' };
+  afficher();
+  const progres = (texte, pct) => {
+    if (photo !== moi) return;
+    moi.statut = texte; moi.pct = Math.round(pct);
+    const s = document.getElementById('photo-statut'), b = document.getElementById('photo-barre');
+    if (s) s.textContent = texte;
+    if (b) b.style.width = moi.pct + '%';
+  };
+  try {
+    const r = await lireImage(fichier, progres, m => { if (photo === moi && moi.moteur !== m) { moi.moteur = m; afficher(); } });
+    if (photo !== moi) return; // fenêtre fermée : annulé
+    const noms = donnees.liste.filter(a => !a.coche).map(a => a.nom);
+    photo = { etape: 'resultat', moteur: r.moteur, articles: proposer(r.lignes, noms) };
+    afficher();
+  } catch (e) {
+    console.warn('photo', e);
+    if (photo !== moi) return;
+    photo = { etape: 'choix' };
+    afficher();
+    toast(e && e.message === 'telechargement' ? 'Module de lecture indisponible (pas de connexion ?).' : 'Lecture de la photo impossible.', 5000);
+  }
+}
+
+async function ajouterPhoto() {
+  const choisis = photo.articles.filter(x => x.coche && x.t.trim()).map(x => x.t.trim());
+  photo = null; fenetre = null;
+  afficher();
+  for (const nom of choisis) await ajouter({ nom, magasin: magasinSaisie });
+}
+
 // ------------------------------------------------------------------ actions
 
 // Changements faits sur ce téléphone : une liste relue du serveur pendant l'un d'eux est périmée (on la jette).
@@ -839,7 +939,7 @@ async function action(nom, params, succes) {
 }
 
 async function ajouter(article) {
-  const temp = { id: 'tmp-' + Date.now(), recherche: '', magasin: '', prix: '', itemId: '', image: '', ajouteLe: new Date().toISOString(),
+  const temp = { id: 'tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), recherche: '', magasin: '', prix: '', itemId: '', image: '', ajouteLe: new Date().toISOString(),
     ...article, ajoutePar: config.moi, coche: false, temporaire: true };
   donnees.liste.push(temp);
   afficher();

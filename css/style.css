@@ -374,3 +374,22 @@ input[type=search] {
 .feuille .principal.large { margin-top: 12px; }
 .bandeau-apk { display: block; margin-bottom: 10px; text-decoration: none; font-weight: 600; }
 .accueil a.principal { text-decoration: none; }
+
+/* Photo d'une liste (0.4.0) */
+.ajout > *, .ajout-boutons > * { min-width: 0; }
+.ajout-boutons .bouton-photo { flex: none; width: 52px; padding: 0; font-size: 22px; }
+.grille-choix { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 12px; }
+.choix { display: grid; justify-items: center; gap: 6px; padding: 18px 8px; border-radius: 14px; border: 1px solid var(--ligne);
+  background: var(--surface); color: var(--texte); font: inherit; font-weight: 600; }
+.choix .gros { font-size: 34px; line-height: 1; }
+.centre { text-align: center; }
+.lecture-photo { display: grid; gap: 10px; padding: 12px 0 16px; }
+.barre-photo { height: 8px; border-radius: 4px; background: var(--ligne); overflow: hidden; }
+.barre-photo span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.liste-photo { display: grid; gap: 6px; max-height: 55vh; overflow-y: auto; margin: 8px 0; }
+.ligne-photo { display: flex; align-items: center; gap: 8px; }
+.ligne-photo input[type=text] { flex: 1; min-width: 0; }
+.ligne-photo.decochee input[type=text] { color: var(--doux); text-decoration: line-through; }
+.ligne-photo .raison { flex: none; max-width: 30%; }
+.boutons-photo { display: flex; gap: 8px; margin-top: 10px; }
+.boutons-photo > * { flex: 1; margin-top: 0 !important; }
