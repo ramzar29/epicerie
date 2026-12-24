@@ -430,3 +430,18 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .apercu-ingredients .ingredient { padding: 4px 0; }
 .ligne-ajout { align-items: flex-start; }
 .texte-ajout { display: grid; gap: 2px; flex: 1; min-width: 0; padding-top: 2px; }
+
+/* Catégories et étoiles des recettes (0.6.0) */
+[hidden] { display: none !important; }
+.puces.defile { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.puces.defile .puce { flex: none; }
+.puces.tri { align-items: center; }
+.nom-recette { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; min-width: 0; }
+.nom-recette .nom-article { min-width: 0; }
+.etoiles-carte { flex: none; font-size: 13px; letter-spacing: 1px; }
+.etoiles-carte .pleines, .etoile.pleine { color: #f2a600; }
+.etoiles-carte .vides { color: var(--ligne); }
+.contient { color: var(--accent); }
+.tete-recette { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.etoiles { display: flex; margin-left: auto; }
+.etoile { border: 0; background: none; font-size: 30px; line-height: 1; padding: 4px 3px; color: var(--ligne); min-width: 40px; min-height: 44px; }

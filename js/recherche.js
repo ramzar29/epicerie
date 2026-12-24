@@ -3,8 +3,8 @@
 const VIDES = new Set(('de du des la le les l d ou et en au aux a un une pour avec sans sur par or and the of with in ' +
   'g kg ml l lb un x paq pqt choix varietes variete assortis assorties format formats selectionnes selectionnees').split(' '));
 
-/** Minuscules, sans accents, seulement lettres, chiffres et %. */
-export const normaliser = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+/** Minuscules, sans accents (œ -> oe : « bœuf » = « boeuf »), seulement lettres, chiffres et %. */
+export const normaliser = s => String(s || '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/[^a-z0-9%]+/g, ' ').trim();
 
 /** Racine simple : enlève le s ou le x final (pommes -> pomme, gâteaux -> gateau). */

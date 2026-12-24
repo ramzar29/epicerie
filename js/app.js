@@ -7,7 +7,7 @@ import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, version
 import { lireImage, proposer, MOTEURS } from './photo.js';
 import { lireIngredients, lireEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.5.0';
+const VERSION_APP = 'Ma Popote · v0.6.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -27,7 +27,8 @@ let fenetre = null;        // 'reglages' | 'qr' | 'photo' | 'recette' (modifier)
 let cible = null;          // article à montrer dans la circulaire ouverte : { itemId, fin } (encadré qui clignote)
 let recetteId = null;      // recette ouverte (onglet Recettes)
 let portionsVues = null;   // portions affichées de la recette ouverte (null = celles de la recette ; jamais enregistré)
-let rechercheRecette = ''; // onglet Recettes : recherche
+let rechercheRecette = ''; // onglet Recettes : recherche (nom ou ingrédient)
+let categorieFiltre = '';  // onglet Recettes : catégorie choisie ('' = toutes)
 let brouillon = null;      // fenêtre 'recette' : recette en cours de modification (copie)
 let ajoutRecette = null;   // fenêtre 'ajout-recette' : { recette, portions, lignes: [{ nom, quantite, coche, existant }] }
 let photo = null;          // fenêtre Photo : { etape: 'choix' | 'lecture' | 'resultat', moteur, articles: [{ t, coche, raison }] }
@@ -984,30 +985,67 @@ const trierRecettes = l => [...l].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'
 /** « 6 » -> « 6 portions » ; « 12 muffins » reste tel quel. */
 const textePortions = p => /^\d+(?:[.,]\d+)?$/.test(String(p || '').trim()) ? p + ' portion' + (parseFloat(p) > 1 ? 's' : '') : String(p || '');
 const resumeRecette = r => [textePortions(r.portions), r.prep ? 'prép. ' + r.prep : '', r.cuisson ? 'cuisson ' + r.cuisson : ''].filter(Boolean).join(' · ');
-const nouvelleRecette = () => ({ nom: '', portions: '', prep: '', cuisson: '', four: '', ingredients: '', preparation: '', etapesCuisson: '', notes: '' });
+const nouvelleRecette = () => ({ nom: '', categorie: '', portions: '', prep: '', cuisson: '', four: '', ingredients: '', preparation: '', etapesCuisson: '', notes: '' });
+
+// Catégories proposées au départ (l'utilisateur peut en écrire d'autres : elles s'ajoutent à la liste).
+const CATEGORIES = ['Entrée', 'Soupe', 'Plat principal', 'Accompagnement', 'Dessert', 'Déjeuner', 'Collation', 'Punch et boisson', 'Sauce'];
+/** Catégories de départ, puis celles écrites dans les recettes (ordre alphabétique). */
+function categoriesConnues() {
+  const autres = [...new Set((donnees.recettes || []).map(r => String(r.categorie || '').trim()).filter(c => c && !CATEGORIES.includes(c)))];
+  return [...CATEGORIES, ...autres.sort((a, b) => a.localeCompare(b, 'fr'))];
+}
+const nbEtoiles = r => Math.max(0, Math.min(5, Math.round(Number(r.etoiles) || 0)));
+const triRecettesChoisi = () => localStorage.getItem('epicerie.triRecettes') === 'etoiles' ? 'etoiles' : 'nom';
+/** Étoiles en lecture seule (carte de la liste des recettes). */
+const etoilesCarte = r => nbEtoiles(r) ? h('span', { class: 'etoiles-carte', 'aria-label': nbEtoiles(r) + ' étoiles sur 5' },
+  h('span', { class: 'pleines' }, '★'.repeat(nbEtoiles(r))), h('span', { class: 'vides' }, '★'.repeat(5 - nbEtoiles(r)))) : null;
 
 function ecranRecettes() {
+  const toutes = donnees.recettes || [];
+  const utilisees = categoriesConnues().filter(c => toutes.some(r => r.categorie === c));
+  const sansCategorie = toutes.some(r => !r.categorie);
+  if (categorieFiltre && categorieFiltre !== '-' && !utilisees.includes(categorieFiltre)) categorieFiltre = '';
+  const tri = triRecettesChoisi();
   const resultats = h('div', {});
   const majResultats = () => {
-    const toutes = trierRecettes(donnees.recettes || []);
     const m = mots(rechercheRecette);
-    const l = m.length ? toutes.filter(r => correspond(m, indexer(r.nom + ' ' + r.ingredients))) : toutes;
+    let l = toutes.filter(r => !categorieFiltre || (categorieFiltre === '-' ? !r.categorie : r.categorie === categorieFiltre));
+    // Recherche : dans le nom de la recette ou dans ses ingrédients (on montre les lignes trouvées).
+    const trouvees = new Map();
+    if (m.length) {
+      l = l.filter(r => {
+        const lignes = lireIngredients(r.ingredients).filter(i => correspond(m, indexer(i.v === null ? i.texte : i.nom)));
+        if (lignes.length) trouvees.set(r.id, lignes);
+        return lignes.length || correspond(m, indexer(r.nom));
+      });
+    }
+    l.sort((a, b) => (tri === 'etoiles' ? nbEtoiles(b) - nbEtoiles(a) : 0) || a.nom.localeCompare(b.nom, 'fr'));
     resultats.replaceChildren(...(l.length ? l.map(r => h('button', { class: 'carte carte-circulaire', onclick: () => ouvrirRecette(r.id) },
       h('span', { class: 'logo-recette', 'aria-hidden': 'true' }, '🍲'),
       h('span', { class: 'carte-texte' },
-        h('span', { class: 'nom-article' }, r.nom),
-        resumeRecette(r) ? h('span', { class: 'petit' }, resumeRecette(r)) : null),
+        h('span', { class: 'nom-recette' }, h('span', { class: 'nom-article' }, r.nom), etoilesCarte(r)),
+        [r.categorie, resumeRecette(r)].filter(Boolean).length ? h('span', { class: 'petit' }, [r.categorie, resumeRecette(r)].filter(Boolean).join(' · ')) : null,
+        trouvees.has(r.id) ? h('span', { class: 'petit contient' }, 'contient : ' + trouvees.get(r.id).slice(0, 3).map(i => i.texte).join(' · ')) : null),
       h('span', { class: 'fleche' }, '›')))
-      : [h('p', { class: 'vide' }, toutes.length ? 'Aucune recette pour « ' + rechercheRecette + ' ».'
-        : 'Aucune recette pour l\'instant. Touche « Nouvelle recette » pour écrire la première : ingrédients, préparation et cuisson.')]));
+      : [h('p', { class: 'vide' }, !toutes.length
+        ? 'Aucune recette pour l\'instant. Touche « Nouvelle recette » pour écrire la première : ingrédients, préparation et cuisson.'
+        : m.length ? 'Aucune recette avec « ' + rechercheRecette + ' »' + (categorieFiltre ? ' dans cette catégorie.' : '.') : 'Aucune recette dans cette catégorie.')]));
   };
   majResultats();
+  const puce = (valeur, texte) => h('button', { class: 'puce' + (categorieFiltre === valeur ? ' active' : ''), 'aria-pressed': String(categorieFiltre === valeur),
+    onclick: () => { categorieFiltre = valeur; afficher(); } }, texte);
+  const choixTri = (valeur, texte) => h('button', { class: 'puce' + (tri === valeur ? ' active' : ''), 'aria-pressed': String(tri === valeur),
+    onclick: () => { localStorage.setItem('epicerie.triRecettes', valeur); afficher(); } }, texte);
   return h('div', {},
     entete('Recettes'),
     h('main', { class: 'principal-contenu' },
-      h('button', { class: 'principal large', onclick: () => { brouillon = nouvelleRecette(); fenetre = 'recette'; afficher(); } }, '＋ Nouvelle recette'),
-      (donnees.recettes || []).length > 3 ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher une recette ou un ingrédient',
-        autocomplete: 'off', 'aria-label': 'Chercher une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
+      h('button', { class: 'principal large', onclick: () => { brouillon = { ...nouvelleRecette(), categorie: categorieFiltre === '-' ? '' : categorieFiltre }; fenetre = 'recette'; afficher(); } }, '＋ Nouvelle recette'),
+      toutes.length ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher un ingrédient ou une recette (ex. bœuf)',
+        autocomplete: 'off', 'aria-label': 'Chercher un ingrédient ou une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
+      utilisees.length ? h('div', { class: 'puces defile' }, puce('', 'Toutes (' + toutes.length + ')'),
+        utilisees.map(c => puce(c, c + ' (' + toutes.filter(r => r.categorie === c).length + ')')),
+        sansCategorie ? puce('-', 'Sans catégorie') : null) : null,
+      toutes.length > 1 ? h('div', { class: 'puces tri' }, h('span', { class: 'petit' }, 'Trier :'), choixTri('nom', 'A → Z'), choixTri('etoiles', '★ Étoiles')) : null,
       resultats));
 }
 
@@ -1023,9 +1061,15 @@ function ecranRecette() {
   const changer = d => { portionsVues = Math.max(1, Math.round((vues + d) * 100) / 100); afficher(); };
   const ingredients = lireIngredients(r.ingredients);
   const prep = lireEtapes(r.preparation), cuisson = lireEtapes(r.etapesCuisson);
+  const n = nbEtoiles(r);
   return h('div', {},
     entete(r.nom, retour),
     h('main', { class: 'principal-contenu recette' },
+      h('div', { class: 'tete-recette' },
+        r.categorie ? h('button', { class: 'puce', onclick: () => { categorieFiltre = r.categorie; retour(); } }, r.categorie) : null,
+        h('div', { class: 'etoiles', role: 'group', 'aria-label': 'Étoiles : ' + n + ' sur 5' }, [1, 2, 3, 4, 5].map(i => h('button', {
+          class: 'etoile' + (i <= n ? ' pleine' : ''), 'aria-label': i + (i > 1 ? ' étoiles' : ' étoile'), 'aria-pressed': String(i <= n),
+          onclick: () => noterRecette(r, i === n ? 0 : i) }, '★')))),
       base ? h('div', { class: 'portions' },
         h('span', {}, 'Portions :'),
         h('button', { class: 'secondaire rond', 'aria-label': 'Moins de portions', disabled: vues <= 1, onclick: () => changer(-1) }, '−'),
@@ -1075,6 +1119,7 @@ function ecranModifierRecette() {
         h('h2', {}, b.id ? 'Modifier la recette' : 'Nouvelle recette'),
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
       champ('nom', 'Nom de la recette', { exemple: 'ex. Pâté chinois' }),
+      champCategorie(b),
       h('div', { class: 'champs-temps' },
         champ('portions', 'Portions', { exemple: 'ex. 6', max: 20 }),
         champ('prep', 'Préparation', { exemple: 'ex. 20 min', max: 40 }),
@@ -1093,10 +1138,37 @@ function ecranModifierRecette() {
         h('button', { class: 'secondaire' + (b.id ? '' : ' large'), onclick: fermer }, 'Annuler'))));
 }
 
+/** Catégorie : une de la liste, ou « Nouvelle catégorie… » (champ texte). */
+function champCategorie(b) {
+  const liste = categoriesConnues();
+  const autre = h('input', { id: 'rec-categorie-autre', type: 'text', maxlength: 60, placeholder: 'ex. Plats de Noël', 'aria-label': 'Nouvelle catégorie',
+    value: liste.includes(b.categorie) ? '' : b.categorie, oninput: e => { b.categorie = e.target.value.trim(); } });
+  const champAutre = h('label', { class: 'etiquette-champ', hidden: !(b.choixAutre) }, 'Nouvelle catégorie', autre);
+  const choix = h('select', { id: 'rec-categorie', 'aria-label': 'Catégorie', onchange: e => {
+    b.choixAutre = e.target.value === '+';
+    champAutre.hidden = !b.choixAutre;
+    b.categorie = b.choixAutre ? autre.value.trim() : e.target.value;
+    if (b.choixAutre) autre.focus();
+  } }, h('option', { value: '' }, 'Aucune'), liste.map(c => h('option', { value: c }, c)), h('option', { value: '+' }, '＋ Nouvelle catégorie…'));
+  choix.value = b.choixAutre ? '+' : (liste.includes(b.categorie) ? b.categorie : '');
+  return h('div', {}, h('label', { class: 'etiquette-champ' }, 'Catégorie', choix), champAutre);
+}
+
+/** Toucher une étoile : enregistré tout de suite (partagé), sans changer « modifiée le ». Même étoile = enlever les étoiles. */
+async function noterRecette(r, etoiles) {
+  const avant = r.etoiles;
+  r.etoiles = String(etoiles);
+  afficher();
+  const rep = await action('noterRecette', { id: r.id, etoiles, par: config.moi }, rep => Object.assign(r, rep.recette));
+  if (!rep) { r.etoiles = avant; afficher(); }
+}
+
 async function enregistrerRecette() {
   const b = brouillon;
   if (!String(b.nom || '').trim()) { toast('Écris le nom de la recette.'); document.getElementById('rec-nom')?.focus(); return; }
-  const rep = await action('enregistrerRecette', { recette: b, par: config.moi }, rep => {
+  // Les étoiles ne passent pas par « Modifier » (l'autre téléphone a pu les changer entre-temps).
+  const { etoiles, choixAutre, ...recette } = b;
+  const rep = await action('enregistrerRecette', { recette: b.id ? recette : { ...recette, etoiles: etoiles || 0 }, par: config.moi }, rep => {
     donnees.recettes = [...(donnees.recettes || []).filter(r => r.id !== rep.recette.id), rep.recette];
   });
   if (!rep) return;
