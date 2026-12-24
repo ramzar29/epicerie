@@ -393,3 +393,11 @@ input[type=search] {
 .ligne-photo .raison { flex: none; max-width: 30%; }
 .boutons-photo { display: flex; gap: 8px; margin-top: 10px; }
 .boutons-photo > * { flex: 1; margin-top: 0 !important; }
+
+/* Voir un article de la liste dans sa circulaire (0.4.1) */
+.bouton-circulaire { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 12px; border: 1px solid var(--ligne);
+  background: var(--accent-pale); font-size: 22px; line-height: 1; }
+/* Le reste de la page est assombri (projecteur) : l'article se voit même quand Flipp donne une petite zone. */
+.zone-article.cible { z-index: 4; outline: 4px solid var(--choisi, #0057ff); outline-offset: 2px;
+  box-shadow: 0 0 0 4000px rgba(0, 0, 0, .45); animation: clignote .7s ease-in-out 5; }
+@keyframes clignote { 50% { outline-color: #ffd400; } }

@@ -6,7 +6,7 @@ import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meill
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS } from './photo.js';
 
-const VERSION_APP = 'Épicerie · v0.4.0';
+const VERSION_APP = 'Épicerie · v0.4.1';
 const racine = document.getElementById('app');
 
 let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
@@ -21,6 +21,7 @@ let vueFlyer = 'pages'; // 'articles' | 'pages'
 let seulementChangements = false; // circulaire à venir : seulement nouveaux et baisses
 let detailId = null;       // article de la liste ouvert
 let fenetre = null;        // 'reglages' | 'qr' | 'photo' | null
+let cible = null;          // article à montrer dans la circulaire ouverte : { itemId, fin } (encadré qui clignote)
 let photo = null;          // fenêtre Photo : { etape: 'choix' | 'lecture' | 'resultat', moteur, articles: [{ t, coche, raison }] }
 let zoomPages = 1;         // agrandissement de la liste des pages (1 à 5), remis à 1 en ouvrant une circulaire
 let gauchePages = 0;       // défilement gauche-droite de la liste des pages agrandie
@@ -403,7 +404,47 @@ function ligneArticle(a, o) {
       h('span', { class: 'carte-info' }, ...infos),
       etiquettes.length ? h('span', { class: 'etiquettes' }, etiquettes) : null,
       a.ajoutePar && a.ajoutePar !== config.moi ? h('span', { class: 'petit' }, 'ajouté par ' + a.ajoutePar) : null),
-    imageSure(a.image) ? h('img', { class: 'vignette', src: a.image, alt: '', loading: 'lazy' }) : null);
+    imageSure(a.image) ? h('img', { class: 'vignette', src: a.image, alt: '', loading: 'lazy' }) : null,
+    boutonCirculaire(a, o));
+}
+
+/** Rabais à montrer pour un article de la liste : le produit choisi dans une circulaire, sinon celui affiché sous le nom. */
+function offreAVoir(a, o) {
+  const exact = a.itemId ? rabais.find(r => r.itemId === a.itemId) : null;
+  return exact || (a.magasin ? o.coursMagasin : o.meilleur) || null;
+}
+
+/** Bouton 📰 : ouvre la circulaire à la page de l'article (rien si aucun rabais). */
+function boutonCirculaire(a, o) {
+  const r = !a.temporaire && offreAVoir(a, o);
+  if (!r) return null;
+  return h('button', { class: 'bouton-circulaire', 'aria-label': 'Voir ' + a.nom + ' dans la circulaire ' + r.magasin,
+    title: 'Voir dans la circulaire', onclick: () => voirDansCirculaire(r) }, '📰');
+}
+
+/** Ouvre la circulaire de ce rabais sur sa page et fait clignoter l'article (si Flipp donne son emplacement). */
+function voirDansCirculaire(r) {
+  const c = circulairesParId().get(r.flyerId);
+  if (!c) { toast('Cette circulaire n\'est plus disponible.'); return; }
+  detailId = null; fenetre = null; photo = null;
+  flyerOuvert = c.flyerId; seulementChangements = false; nbCartes = 40; zoomPages = 1; gauchePages = 0;
+  vueFlyer = (c.pages || []).length ? 'pages' : 'articles';
+  cible = { itemId: r.itemId, fin: Date.now() + 3500 };
+  window.scrollTo(0, 0);
+  afficher();
+  const montrer = () => {
+    if (flyerOuvert !== c.flyerId) return;
+    const zone = [...racine.querySelectorAll('.zone-article')].find(z => z._rabais && z._rabais.itemId === r.itemId);
+    const page = [...racine.querySelectorAll('.page-cadre')].find(p => p._page && String(p._page.p.page) === String(r.page));
+    const vise = zone || page;
+    if (!vise) return;
+    const b = vise.getBoundingClientRect();
+    if (b.bottom < 60 || b.top > innerHeight - 40) vise.scrollIntoView({ block: zone ? 'center' : 'start' });
+  };
+  // Encore une fois un peu plus tard : un retour en arrière juste avant (← puis 📰 vite) remet le défilement en haut.
+  requestAnimationFrame(montrer);
+  setTimeout(montrer, 300);
+  setTimeout(() => { cible = null; racine.querySelectorAll('.zone-article.cible').forEach(z => z.classList.remove('cible')); }, 3600);
 }
 
 /** Une ligne « article de circulaire » : image, nom, épicerie, prix ; toucher l'ajoute à la liste. */
@@ -441,6 +482,8 @@ function ecranArticle() {
         h('h2', {}, a.nom),
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
       h('p', { class: 'petit' }, 'Ajouté par ' + (a.ajoutePar || '?') + ' le ' + jourCourt(a.ajouteLe)),
+      offreAVoir(a, o) ? h('button', { class: 'secondaire large', onclick: () => voirDansCirculaire(offreAVoir(a, o)) },
+        '📰 Voir dans la circulaire (' + offreAVoir(a, o).magasin + ')') : null,
       h('label', { class: 'etiquette-champ' }, 'Nom', nom),
       h('label', { class: 'etiquette-champ' }, 'Mots cherchés dans les circulaires', recherche),
       h('p', { class: 'petit' }, 'Ex. « beurre » ou « lait 2% ». Vide = le nom de l\'article.'),
@@ -663,7 +706,8 @@ function pageEnTuiles(c, p, articles = [], { qualite = 1, prefixe = '' } = {}) {
     const gauche = Math.max(g, p.g), droite = Math.min(d, p.d), haut2 = Math.min(zh, p.h), bas2 = Math.max(zb, p.b);
     if (droite - gauche < 5 || haut2 - bas2 < 5) continue; // pas sur cette page
     const dejaLa = estDansListe(r);
-    const zone = h('button', { class: 'zone-article' + (dejaLa ? ' deja' : ''), 'aria-label': r.titre + (r.prix ? ', ' + textePrixCourt(r) : ''),
+    const vise = cible && cible.itemId === r.itemId && Date.now() < cible.fin;
+    const zone = h('button', { class: 'zone-article' + (dejaLa ? ' deja' : '') + (vise ? ' cible' : ''), 'aria-label': r.titre + (r.prix ? ', ' + textePrixCourt(r) : ''),
       title: r.titre, onclick: () => ajouterRabais(r),
       style: `left:${(gauche - p.g) / largeur * 100}%;top:${(p.h - haut2) / hauteur * 100}%;width:${(droite - gauche) / largeur * 100}%;height:${(haut2 - bas2) / hauteur * 100}%` });
     zone._rabais = r;
