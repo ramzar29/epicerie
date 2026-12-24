@@ -5,10 +5,10 @@ import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS } from './photo.js';
-import { analyserRecette, resumeLecture } from './recette-photo.js';
-import { lireIngredients, lireEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre } from './recettes.js';
+import { analyserPages, resumeLecture } from './recette-photo.js';
+import { lireIngredients, lireEtapes, lireEtapesGroupees, quantitePour, nombrePortions, memeArticle, additionner, texteNombre } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.7.0';
+const VERSION_APP = 'Ma Popote · v0.7.1';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1044,7 +1044,7 @@ function ecranRecettes() {
     h('main', { class: 'principal-contenu' },
       h('div', { class: 'deux-boutons boutons-recettes' },
         h('button', { class: 'principal', onclick: () => { brouillon = { ...nouvelleRecette(), categorie: categorieFiltre === '-' ? '' : categorieFiltre }; fenetre = 'recette'; afficher(); } }, '＋ Nouvelle recette'),
-        h('button', { class: 'secondaire', onclick: () => { photoRecette = { etape: 'choix', lignes: [], nbPhotos: 0 }; fenetre = 'photo-recette'; afficher(); } }, '📷 Depuis une photo')),
+        h('button', { class: 'secondaire', onclick: () => { photoRecette = { etape: 'choix', lignes: [], pages: [], nbPhotos: 0 }; fenetre = 'photo-recette'; afficher(); } }, '📷 Depuis une photo')),
       toutes.length ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher un ingrédient ou une recette (ex. bœuf)',
         autocomplete: 'off', 'aria-label': 'Chercher un ingrédient ou une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
       utilisees.length ? h('div', { class: 'puces defile' }, puce('', 'Toutes (' + toutes.length + ')'),
@@ -1065,7 +1065,10 @@ function ecranRecette() {
   const facteur = base ? vues / base : 1;
   const changer = d => { portionsVues = Math.max(1, Math.round((vues + d) * 100) / 100); afficher(); };
   const ingredients = lireIngredients(r.ingredients);
-  const prep = lireEtapes(r.preparation), cuisson = lireEtapes(r.etapesCuisson);
+  const prep = lireEtapesGroupees(r.preparation), cuisson = lireEtapesGroupees(r.etapesCuisson);
+  // Étape avec titre : titre en gras, puis ses points ; sinon une phrase.
+  const etape = e => h('li', {}, e.titre ? [h('strong', { class: 'titre-etape' }, e.titre),
+    e.points.length ? h('ul', { class: 'points-etape' }, e.points.map(p => h('li', {}, p))) : null] : e.points.join(' '));
   const n = nbEtoiles(r);
   return h('div', {},
     entete(r.nom, retour),
@@ -1092,10 +1095,10 @@ function ecranRecette() {
         : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
       ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,
       prep.length ? [h('h2', { class: 'titre-recette' }, 'Préparation', r.prep ? h('span', { class: 'petit' }, ' · ' + r.prep) : null),
-        h('ol', { class: 'etapes' }, prep.map(e => h('li', {}, e)))] : null,
+        h('ol', { class: 'etapes' }, prep.map(etape))] : null,
       cuisson.length || r.cuisson || r.four ? [h('h2', { class: 'titre-recette' }, 'Cuisson', r.cuisson ? h('span', { class: 'petit' }, ' · ' + r.cuisson) : null,
         r.four ? h('span', { class: 'puce-four' }, '🔥 ' + r.four) : null),
-        cuisson.length ? h('ol', { class: 'etapes' }, cuisson.map(e => h('li', {}, e))) : null] : null,
+        cuisson.length ? h('ol', { class: 'etapes' }, cuisson.map(etape)) : null] : null,
       r.notes ? [h('h2', { class: 'titre-recette' }, 'Notes'), h('p', { class: 'notes-recette' }, r.notes)] : null,
       h('button', { class: 'secondaire large', onclick: () => { brouillon = { ...r }; fenetre = 'recette'; afficher(); } }, '✎ Modifier la recette'),
       h('p', { class: 'pied' }, 'Ajoutée par ' + (r.ajoutePar || '?') + (r.modifieLe ? ' · modifiée' + (r.modifiePar ? ' par ' + r.modifiePar : '') + ' le ' + jourCourt(r.modifieLe) : ''))));
@@ -1136,6 +1139,7 @@ function ecranModifierRecette() {
       h('p', { class: 'petit' }, 'Écris la quantité au début de la ligne : « 2 tasses de farine », « 1 ½ c. à soupe huile ». Une ligne sans nombre (« Sel et poivre ») ne change pas avec les portions.'),
       apercu,
       champ('preparation', 'Étapes de préparation (une par ligne)', { lignes: 6, max: 20000, exemple: 'Faire revenir le bœuf et l\'oignon.\nFaire une purée avec les pommes de terre.' }),
+      h('p', { class: 'petit' }, 'Étape avec un titre : écris le titre suivi de « : », puis ses points dessous, chacun commençant par « - ».'),
       champ('etapesCuisson', 'Étapes de cuisson (une par ligne)', { lignes: 4, max: 20000, exemple: 'Monter en étages dans un plat.\nCuire au four 35 minutes.' }),
       champ('notes', 'Notes', { lignes: 3, max: 10000, exemple: 'ex. Se congèle bien.' }),
       h('div', { class: 'actions' },
@@ -1280,7 +1284,7 @@ function ecranPhotoRecette() {
         p.moteur === 'secours' ? h('p', { class: 'petit centre' }, 'La première fois, l\'app télécharge le module de lecture (environ 10 Mo). Ensuite, c\'est plus rapide.') : null),
       h('button', { class: 'secondaire large', onclick: () => { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } }, 'Annuler'));
   } else {
-    const a = analyserRecette(p.lignes);
+    const a = analyserPages(p.pages);
     corps.push(h('h2', {}, 'Recette lue'),
       p.lignes.length ? h('div', { class: 'carte' },
         h('div', { class: 'nom-article' }, a.nom || '(nom à écrire)'),
@@ -1317,9 +1321,10 @@ async function lirePhotoRecette(fichier) {
     if (b) b.style.width = p.pct + '%';
   };
   try {
-    const r = await lireImage(fichier, progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } });
+    const r = await lireImage(fichier, progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
     if (!actif()) return; // annulé
     p.lignes.push(...r.lignes); p.moteur = r.moteur;
+    if (r.lignes.some(l => l.trim())) p.pages.push({ lignes: r.lignes, boites: r.boites || [] });
     if (r.lignes.length) p.nbPhotos++;
     p.etape = 'resultat';
     afficher();

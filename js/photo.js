@@ -49,6 +49,17 @@ export function lignesDeBlocs(blocs) {
   return lignes.map(l => l.t);
 }
 
+/** Lignes ML Kit avec leur position sur la photo : [{ t, g, d, h, b }] (gauche, droite, haut, bas), pour lire les colonnes. */
+export function boitesDeBlocs(blocs) {
+  const res = [];
+  for (const b of blocs || []) for (const l of b.lines || []) {
+    const t = String(l.text || '').trim();
+    const r = l.boundingBox || {};
+    if (t) res.push({ t, g: Number(r.left) || 0, d: Number(r.right) || 0, h: Number(r.top) || 0, b: Number(r.bottom) || 0 });
+  }
+  return res;
+}
+
 async function lireMlkit(fichier, progres) {
   const { TextRecognition: tr, Filesystem: fs } = plugins();
   progres('Lecture du texte…', 40);
@@ -69,7 +80,7 @@ async function lireMlkit(fichier, progres) {
   try {
     const r = await tr.processImage({ path: uri, script: 'LATIN' });
     progres('Lecture du texte…', 90);
-    return lignesDeBlocs(r.blocks);
+    return { lignes: lignesDeBlocs(r.blocks), boites: boitesDeBlocs(r.blocks) };
   } finally { fs.deleteFile({ path: nom, directory: 'CACHE' }).catch(() => {}); }
 }
 
@@ -118,7 +129,7 @@ async function preparerImage(fichier) {
   return canvas;
 }
 
-async function lireTesseract(fichier, progres) {
+async function lireTesseract(fichier, progres, colonnes = false) {
   progres('Préparation de l\'image…', 5);
   const canvas = await preparerImage(fichier);
   progres('Chargement du module de lecture…', 10);
@@ -130,9 +141,11 @@ async function lireTesseract(fichier, progres) {
     }
   });
   try {
-    await worker.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
+    // Liste : une seule colonne (mode 4). Recette : page avec colonnes (mode 3), sinon deux colonnes sont collées en une ligne.
+    await worker.setParameters({ tessedit_pageseg_mode: colonnes ? '3' : '4', preserve_interword_spaces: '1' });
     const { data } = await worker.recognize(canvas);
-    return String(data.text || '').split('\n');
+    const boites = colonnes ? boitesTesseract(data.lines) : [];
+    return { lignes: String(data.text || '').split('\n'), boites };
   } finally {
     canvas.width = canvas.height = 0;
     worker.terminate().catch(() => {});
@@ -140,17 +153,41 @@ async function lireTesseract(fichier, progres) {
 }
 
 /**
- * Lit le texte d'une image : { lignes, moteur } ('mlkit' | 'secours').
- * progres(texte, pourcentage) ; surMoteur(moteur) quand on sait lequel sert.
+ * Lignes Tesseract avec position. Tesseract colle souvent deux colonnes sur une même ligne (« 1. RÔTIR …     2. CUIRE … ») :
+ * on coupe la ligne là où il y a un grand espace entre deux mots.
  */
-export async function lireImage(fichier, progres = () => {}, surMoteur = () => {}) {
+export function boitesTesseract(lignes) {
+  const res = [];
+  for (const l of lignes || []) {
+    const mots = (l.words || []).filter(m => String(m.text || '').trim() && m.bbox);
+    if (!mots.length) { const t = String(l.text || '').trim(); if (t && l.bbox) res.push({ t, g: l.bbox.x0, d: l.bbox.x1, h: l.bbox.y0, b: l.bbox.y1 }); continue; }
+    // Hauteur d'un mot (médiane) : la boîte de la ligne entière est trop haute quand la photo est de travers.
+    const hs = mots.map(m => m.bbox.y1 - m.bbox.y0).sort((x, y) => x - y);
+    const haut = hs[Math.floor(hs.length / 2)] || 10;
+    let morceau = null;
+    for (const m of mots) {
+      if (morceau && m.bbox.x0 - morceau.d > Math.max(1.0 * haut, 20)) { res.push(morceau); morceau = null; }
+      if (!morceau) morceau = { t: '', g: m.bbox.x0, d: m.bbox.x1, h: m.bbox.y0, b: m.bbox.y1 };
+      morceau.t = (morceau.t ? morceau.t + ' ' : '') + String(m.text).trim();
+      morceau.d = m.bbox.x1; morceau.h = Math.min(morceau.h, m.bbox.y0); morceau.b = Math.max(morceau.b, m.bbox.y1);
+    }
+    if (morceau) res.push(morceau);
+  }
+  return res;
+}
+
+/**
+ * Lit le texte d'une image : { lignes, boites (lignes avec position), moteur } ('mlkit' | 'secours').
+ * progres(texte, pourcentage) ; surMoteur(moteur) quand on sait lequel sert ; colonnes = page en colonnes (recette).
+ */
+export async function lireImage(fichier, progres = () => {}, surMoteur = () => {}, { colonnes = false } = {}) {
   if (lectureRapide()) {
     surMoteur('mlkit');
-    try { return { lignes: await lireMlkit(fichier, progres), moteur: 'mlkit' }; }
+    try { return { ...(await lireMlkit(fichier, progres)), moteur: 'mlkit' }; }
     catch (e) { console.warn('ML Kit', e); }
   }
   surMoteur('secours');
-  return { lignes: await lireTesseract(fichier, progres), moteur: 'secours' };
+  return { ...(await lireTesseract(fichier, progres, colonnes)), moteur: 'secours' };
 }
 
 // ------------------------------------------------------------------ nettoyage (pur, testé par outils/photo-test.mjs)

@@ -449,3 +449,7 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* Recette depuis une photo (0.7.0) */
 .boutons-recettes { margin-bottom: 12px; }
 .boutons-recettes button { min-width: 0; white-space: normal; }
+
+/* Étapes avec titre (0.7.1) */
+.titre-etape { display: block; }
+.points-etape { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }

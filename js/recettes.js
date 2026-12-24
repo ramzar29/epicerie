@@ -106,6 +106,24 @@ export const lireIngredients = texte => String(texte || '').split(/\r?\n/).map(l
 export const lireEtapes = texte => String(texte || '').split(/\r?\n/)
   .map(l => l.trim().replace(/^(?:\d+\s*[.)-]|[-•*·])\s*/, '').trim()).filter(Boolean);
 
+/**
+ * Étapes avec titre (0.7.1) : une ligne qui finit par « : » est le titre d'une étape, les lignes dessous (« - … ») sont ses points.
+ * Sans aucun titre : une étape par ligne, comme avant. -> [{ titre, points: [...] }]
+ */
+export function lireEtapesGroupees(texte) {
+  const lignes = String(texte || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const estTitre = l => /:\s*$/.test(l) && !/^[-•*·]/.test(l) && l.length <= 80;
+  if (!lignes.some(estTitre)) return lireEtapes(texte).map(t => ({ titre: '', points: [t] }));
+  const res = [];
+  for (const l of lignes) {
+    if (estTitre(l)) { res.push({ titre: l.replace(/^(?:\d+\s*[.)-]|[ée]tape\s*\d+\s*[:.-]?)?\s*/i, '').replace(/\s*:\s*$/, '') || l.replace(/\s*:\s*$/, ''), points: [] }); continue; }
+    const point = l.replace(/^[-•*·]\s*/, '');
+    if (!res.length) res.push({ titre: '', points: [] });
+    res[res.length - 1].points.push(point);
+  }
+  return res;
+}
+
 /** Nombre joli : 1,5 -> « 1 ½ », 0,333 -> « ⅓ », 2,25 -> « 2 ¼ », sinon 1 décimale (2 si < 1). */
 export function texteNombre(v, unite = null) {
   if (!Number.isFinite(v)) return '';
