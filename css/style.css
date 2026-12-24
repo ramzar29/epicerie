@@ -445,3 +445,7 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .tete-recette { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .etoiles { display: flex; margin-left: auto; }
 .etoile { border: 0; background: none; font-size: 30px; line-height: 1; padding: 4px 3px; color: var(--ligne); min-width: 40px; min-height: 44px; }
+
+/* Recette depuis une photo (0.7.0) */
+.boutons-recettes { margin-bottom: 12px; }
+.boutons-recettes button { min-width: 0; white-space: normal; }

@@ -5,9 +5,10 @@ import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS } from './photo.js';
+import { analyserRecette, resumeLecture } from './recette-photo.js';
 import { lireIngredients, lireEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.6.0';
+const VERSION_APP = 'Ma Popote · v0.7.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -31,6 +32,7 @@ let rechercheRecette = ''; // onglet Recettes : recherche (nom ou ingrédient)
 let categorieFiltre = '';  // onglet Recettes : catégorie choisie ('' = toutes)
 let brouillon = null;      // fenêtre 'recette' : recette en cours de modification (copie)
 let ajoutRecette = null;   // fenêtre 'ajout-recette' : { recette, portions, lignes: [{ nom, quantite, coche, existant }] }
+let photoRecette = null;   // fenêtre 'photo-recette' : { etape: 'choix' | 'lecture' | 'resultat', moteur, lignes (toutes les photos), nbPhotos }
 let photo = null;          // fenêtre Photo : { etape: 'choix' | 'lecture' | 'resultat', moteur, articles: [{ t, coche, raison }] }
 let zoomPages = 1;         // agrandissement de la liste des pages (1 à 5), remis à 1 en ouvrant une circulaire
 let gauchePages = 0;       // défilement gauche-droite de la liste des pages agrandie
@@ -191,6 +193,7 @@ function afficher() {
     if (fenetre === 'photo' && photo) racine.append(ecranPhoto());
     if (fenetre === 'recette' && brouillon) racine.append(ecranModifierRecette());
     if (fenetre === 'ajout-recette' && ajoutRecette) racine.append(ecranAjoutRecette());
+    if (fenetre === 'photo-recette' && photoRecette) racine.append(ecranPhotoRecette());
   }
   document.body.classList.toggle('bloque', !!(detailId || fenetre));
   const pz = racine.querySelector('.pages-zoom');
@@ -220,7 +223,7 @@ window.addEventListener('popstate', () => {
 });
 function fermerDessus() {
   if (fenetre === 'qr') fenetre = 'reglages';
-  else if (fenetre) { fenetre = null; photo = null; brouillon = null; ajoutRecette = null; }
+  else if (fenetre) { fenetre = null; photo = null; brouillon = null; ajoutRecette = null; photoRecette = null; }
   else if (detailId) detailId = null;
   else if (flyerOuvert) { flyerOuvert = null; seulementChangements = false; }
   else if (onglet === 'recettes' && recetteId) { recetteId = null; portionsVues = null; }
@@ -933,7 +936,7 @@ function ecranPhoto() {
 }
 
 /** Ouvre l'appareil photo ou le choix d'image (doit se faire pendant le toucher). */
-function choisirImage(camera) {
+function choisirImage(camera, traiter = lirePhoto) {
   const entree = h('input', { type: 'file', accept: 'image/*', capture: camera ? 'environment' : null, style: 'display:none' });
   document.body.append(entree);
   entree.addEventListener('change', () => {
@@ -941,7 +944,7 @@ function choisirImage(camera) {
     entree.remove();
     if (!fichier) return;
     if (!fichier.type.startsWith('image/')) { toast(fichier.type === 'application/pdf' ? 'PDF refusé : fais plutôt une capture d\'écran.' : 'Ce fichier n\'est pas une image.'); return; }
-    lirePhoto(fichier);
+    traiter(fichier);
   });
   entree.click();
 }
@@ -1039,7 +1042,9 @@ function ecranRecettes() {
   return h('div', {},
     entete('Recettes'),
     h('main', { class: 'principal-contenu' },
-      h('button', { class: 'principal large', onclick: () => { brouillon = { ...nouvelleRecette(), categorie: categorieFiltre === '-' ? '' : categorieFiltre }; fenetre = 'recette'; afficher(); } }, '＋ Nouvelle recette'),
+      h('div', { class: 'deux-boutons boutons-recettes' },
+        h('button', { class: 'principal', onclick: () => { brouillon = { ...nouvelleRecette(), categorie: categorieFiltre === '-' ? '' : categorieFiltre }; fenetre = 'recette'; afficher(); } }, '＋ Nouvelle recette'),
+        h('button', { class: 'secondaire', onclick: () => { photoRecette = { etape: 'choix', lignes: [], nbPhotos: 0 }; fenetre = 'photo-recette'; afficher(); } }, '📷 Depuis une photo')),
       toutes.length ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher un ingrédient ou une recette (ex. bœuf)',
         autocomplete: 'off', 'aria-label': 'Chercher un ingrédient ou une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
       utilisees.length ? h('div', { class: 'puces defile' }, puce('', 'Toutes (' + toutes.length + ')'),
@@ -1118,6 +1123,7 @@ function ecranModifierRecette() {
       h('div', { class: 'feuille-entete' },
         h('h2', {}, b.id ? 'Modifier la recette' : 'Nouvelle recette'),
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      b.dePhoto ? h('p', { class: 'alerte douce' }, '📷 Lue sur une photo : relis chaque case et corrige ce qui est mal lu (surtout les fractions comme ½) avant d\'enregistrer.') : null,
       champ('nom', 'Nom de la recette', { exemple: 'ex. Pâté chinois' }),
       champCategorie(b),
       h('div', { class: 'champs-temps' },
@@ -1167,7 +1173,7 @@ async function enregistrerRecette() {
   const b = brouillon;
   if (!String(b.nom || '').trim()) { toast('Écris le nom de la recette.'); document.getElementById('rec-nom')?.focus(); return; }
   // Les étoiles ne passent pas par « Modifier » (l'autre téléphone a pu les changer entre-temps).
-  const { etoiles, choixAutre, ...recette } = b;
+  const { etoiles, choixAutre, dePhoto, ...recette } = b;
   const rep = await action('enregistrerRecette', { recette: b.id ? recette : { ...recette, etoiles: etoiles || 0 }, par: config.moi }, rep => {
     donnees.recettes = [...(donnees.recettes || []).filter(r => r.id !== rep.recette.id), rep.recette];
   });
@@ -1246,6 +1252,83 @@ async function ajouterRecetteListe() {
       const quantite = additionner(ex.quantite, l.quantite);
       await action('modifier', { id: ex.id, quantite }, rep => Object.assign(ex, rep.article));
     } else await ajouter({ nom: l.nom, quantite: l.quantite, magasin: magasinSaisie });
+  }
+}
+
+// ------------------------------------------------------------------ Recette depuis une photo
+
+/** Fenêtre « Recette depuis une photo » : choisir, lecture, puis ce qui a été trouvé (autre photo ou ouvrir la fiche). */
+function ecranPhotoRecette() {
+  const p = photoRecette;
+  const fermer = () => { photoRecette = null; fenetre = null; afficher(); };
+  const corps = [];
+  if (p.etape === 'choix') {
+    corps.push(h('h2', {}, p.nbPhotos ? 'Photo suivante' : 'Recette depuis une photo'),
+      h('div', { class: 'grille-choix' },
+        h('button', { class: 'choix', onclick: () => choisirImage(true, lirePhotoRecette) }, h('span', { class: 'gros' }, '📷'), 'Prendre une photo'),
+        h('button', { class: 'choix', onclick: () => choisirImage(false, lirePhotoRecette) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir une image')),
+      h('p', { class: 'petit' }, p.nbPhotos ? 'La suite de la recette (autre page, autre capture) : elle s\'ajoute à ce qui est déjà lu.'
+        : 'Un livre, une fiche, une page de magazine ou une capture d\'écran. La fiche de la recette s\'ouvrira déjà remplie : tu pourras tout corriger.'),
+      h('p', { class: 'petit' }, '🔒 La photo reste sur ce téléphone et n\'est pas gardée.'),
+      p.nbPhotos ? h('button', { class: 'secondaire large', onclick: () => { p.etape = 'resultat'; afficher(); } }, 'Retour') : null);
+  } else if (p.etape === 'lecture') {
+    corps.push(h('h2', {}, 'Lecture de la photo'),
+      h('div', { class: 'lecture-photo' }, h('div', { class: 'logo' }, '🔎'),
+        h('p', { id: 'photo-statut', class: 'petit centre' }, p.statut || 'Préparation de l\'image…'),
+        h('div', { class: 'barre-photo' }, h('span', { id: 'photo-barre', style: 'width:' + (p.pct || 5) + '%' })),
+        p.moteur ? h('p', { class: 'petit centre' }, MOTEURS[p.moteur]) : null,
+        p.moteur === 'secours' ? h('p', { class: 'petit centre' }, 'La première fois, l\'app télécharge le module de lecture (environ 10 Mo). Ensuite, c\'est plus rapide.') : null),
+      h('button', { class: 'secondaire large', onclick: () => { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } }, 'Annuler'));
+  } else {
+    const a = analyserRecette(p.lignes);
+    corps.push(h('h2', {}, 'Recette lue'),
+      p.lignes.length ? h('div', { class: 'carte' },
+        h('div', { class: 'nom-article' }, a.nom || '(nom à écrire)'),
+        h('div', { class: 'petit' }, resumeLecture(a) || 'Rien de reconnu comme ingrédient ou étape : tout sera à placer dans la fiche.'),
+        h('div', { class: 'petit' }, p.nbPhotos + (p.nbPhotos > 1 ? ' photos lues' : ' photo lue') + ' · ' + (MOTEURS[p.moteur] || '')))
+        : h('p', { class: 'vide' }, 'Aucun texte lisible sur cette image. Essaie une photo plus nette, bien éclairée, ou une capture d\'écran.'),
+      h('div', { class: 'boutons-photo' },
+        h('button', { class: 'secondaire', onclick: () => { p.etape = 'choix'; afficher(); } }, '＋ Autre photo'),
+        h('button', { class: 'principal', disabled: !p.lignes.length, onclick: () => {
+          brouillon = { ...nouvelleRecette(), ...a, categorie: categorieFiltre === '-' ? '' : categorieFiltre, dePhoto: true };
+          photoRecette = null; fenetre = 'recette'; afficher();
+        } }, 'Ouvrir la recette')),
+      p.lignes.length ? h('p', { class: 'petit' }, 'Recette sur deux pages ? « Autre photo » ajoute la suite.') : null);
+  }
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
+      h('div', { class: 'feuille-entete' }, corps.shift(),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      ...corps));
+}
+
+async function lirePhotoRecette(fichier) {
+  const p = photoRecette;
+  if (!p) return;
+  const essai = {};
+  p.lecture = essai; p.etape = 'lecture'; p.statut = ''; p.pct = 5;
+  afficher();
+  const actif = () => photoRecette === p && p.lecture === essai && p.etape === 'lecture';
+  const progres = (texte, pct) => {
+    if (!actif()) return;
+    p.statut = texte; p.pct = Math.round(pct);
+    const s = document.getElementById('photo-statut'), b = document.getElementById('photo-barre');
+    if (s) s.textContent = texte;
+    if (b) b.style.width = p.pct + '%';
+  };
+  try {
+    const r = await lireImage(fichier, progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } });
+    if (!actif()) return; // annulé
+    p.lignes.push(...r.lignes); p.moteur = r.moteur;
+    if (r.lignes.length) p.nbPhotos++;
+    p.etape = 'resultat';
+    afficher();
+  } catch (e) {
+    console.warn('photo recette', e);
+    if (!actif()) return;
+    p.etape = p.nbPhotos ? 'resultat' : 'choix';
+    afficher();
+    toast(e && e.message === 'telechargement' ? 'Module de lecture indisponible (pas de connexion ?).' : 'Lecture de la photo impossible.', 5000);
   }
 }
 
