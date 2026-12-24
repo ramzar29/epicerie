@@ -1,27 +1,35 @@
-// Épicerie — interface : Liste d'épicerie, Circulaires, Réglages.
+// Ma Popote & Circulaires (ex-Épicerie) — interface : Liste d'épicerie, Circulaires, Recettes, Réglages.
 import { config, cache, cacheRabais, appeler, lienInvitation, lireInvitation } from './api.js';
 import { mots, separerNom, rechercheParDefaut, indexer, correspond, normaliser } from './recherche.js';
 import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS } from './photo.js';
+import { lireIngredients, lireEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre } from './recettes.js';
 
-const VERSION_APP = 'Épicerie · v0.4.1';
+const VERSION_APP = 'Ma Popote · v0.5.0';
+const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
-let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], ...(cache.get() || {}) };
+let donnees = { liste: [], magasins: [], circulaires: [], codePostal: '', maj: '', luLe: '', erreurLecture: '', utilisateurs: [], recettes: [], ...(cache.get() || {}) };
+if (!Array.isArray(donnees.recettes)) donnees.recettes = [];
 let rabais = [];           // articles des circulaires (objets enrichis, voir construireRabais)
 let chargement = false;
 let occupe = '';           // texte d'une longue opération en cours (lecture des circulaires)
-let onglet = config.onglet === 'circulaires' ? 'circulaires' : 'liste';
+let onglet = ['circulaires', 'recettes'].includes(config.onglet) ? config.onglet : 'liste';
 let quand = 'cours';       // Circulaires : 'cours' (en cours) ou 'venir' (à venir)
 let texteRecherche = '';   // Circulaires : recherche
 let flyerOuvert = null;    // id de la circulaire ouverte
 let vueFlyer = 'pages'; // 'articles' | 'pages'
 let seulementChangements = false; // circulaire à venir : seulement nouveaux et baisses
 let detailId = null;       // article de la liste ouvert
-let fenetre = null;        // 'reglages' | 'qr' | 'photo' | null
+let fenetre = null;        // 'reglages' | 'qr' | 'photo' | 'recette' (modifier) | 'ajout-recette' | null
 let cible = null;          // article à montrer dans la circulaire ouverte : { itemId, fin } (encadré qui clignote)
+let recetteId = null;      // recette ouverte (onglet Recettes)
+let portionsVues = null;   // portions affichées de la recette ouverte (null = celles de la recette ; jamais enregistré)
+let rechercheRecette = ''; // onglet Recettes : recherche
+let brouillon = null;      // fenêtre 'recette' : recette en cours de modification (copie)
+let ajoutRecette = null;   // fenêtre 'ajout-recette' : { recette, portions, lignes: [{ nom, quantite, coche, existant }] }
 let photo = null;          // fenêtre Photo : { etape: 'choix' | 'lecture' | 'resultat', moteur, articles: [{ t, coche, raison }] }
 let zoomPages = 1;         // agrandissement de la liste des pages (1 à 5), remis à 1 en ouvrant une circulaire
 let gauchePages = 0;       // défilement gauche-droite de la liste des pages agrandie
@@ -77,6 +85,9 @@ function messageErreur(e) {
   if (m === 'article-introuvable') return 'Cet article a déjà été retiré.';
   if (m === 'code-postal-invalide') return 'Code postal non reconnu (ex. J5T 0C3).';
   if (m === 'nom-manquant') return 'Écris le nom de l\'article.';
+  if (m === 'nom-recette-manquant') return 'Écris le nom de la recette.';
+  if (m === 'recette-introuvable') return 'Cette recette a été supprimée.';
+  if (m === 'action-inconnue') return 'Le serveur n\'est pas encore à jour : réessaie dans quelques minutes.';
   if (/^Flipp a répondu/.test(m)) return 'Les circulaires ne répondent pas pour l\'instant (' + m + '). Réessaie plus tard.';
   if (/Failed to fetch|NetworkError|HTTP/.test(m)) return 'Pas de connexion au serveur.';
   return 'Erreur : ' + m;
@@ -171,11 +182,14 @@ function afficher() {
   else if (!config.moi) racine.append(ecranPrenom());
   else {
     if (flyerOuvert) racine.append(ecranCirculaire());
-    else racine.append(onglet === 'liste' ? ecranListe() : ecranCirculaires(), navigation());
+    else if (onglet === 'recettes' && recetteId && recetteOuverte()) racine.append(ecranRecette());
+    else racine.append(onglet === 'liste' ? ecranListe() : onglet === 'recettes' ? ecranRecettes() : ecranCirculaires(), navigation());
     if (detailId && articleOuvert()) racine.append(ecranArticle());
     if (fenetre === 'reglages') racine.append(ecranReglages());
     if (fenetre === 'qr') racine.append(ecranQR(lienInvitation()));
     if (fenetre === 'photo' && photo) racine.append(ecranPhoto());
+    if (fenetre === 'recette' && brouillon) racine.append(ecranModifierRecette());
+    if (fenetre === 'ajout-recette' && ajoutRecette) racine.append(ecranAjoutRecette());
   }
   document.body.classList.toggle('bloque', !!(detailId || fenetre));
   const pz = racine.querySelector('.pages-zoom');
@@ -193,7 +207,7 @@ function afficher() {
 // Bouton Retour du téléphone : ferme la fiche, la fenêtre ou la circulaire ouverte (comme ←/✕).
 let etapeRetour = false, ignorerRetour = false;
 function synchroniserRetour() {
-  const ouverte = !!(detailId || fenetre || flyerOuvert);
+  const ouverte = !!(detailId || fenetre || flyerOuvert || (onglet === 'recettes' && recetteId));
   if (ouverte && !etapeRetour) { history.pushState({ feuille: true }, ''); etapeRetour = true; }
   else if (!ouverte && etapeRetour) { etapeRetour = false; ignorerRetour = true; history.back(); }
 }
@@ -205,9 +219,10 @@ window.addEventListener('popstate', () => {
 });
 function fermerDessus() {
   if (fenetre === 'qr') fenetre = 'reglages';
-  else if (fenetre) { fenetre = null; photo = null; }
+  else if (fenetre) { fenetre = null; photo = null; brouillon = null; ajoutRecette = null; }
   else if (detailId) detailId = null;
   else if (flyerOuvert) { flyerOuvert = null; seulementChangements = false; }
+  else if (onglet === 'recettes' && recetteId) { recetteId = null; portionsVues = null; }
   else return false;
   afficher();
   return true;
@@ -231,7 +246,8 @@ function navigation() {
   pastille ? h('span', { class: 'pastille' }, pastille) : null);
   return h('nav', { class: 'onglets' },
     bouton('liste', '🛒', 'Liste d\'épicerie', aFaire || null),
-    bouton('circulaires', '📰', 'Circulaires', venir ? 'nouv.' : null));
+    bouton('circulaires', '📰', 'Circulaires', venir ? 'nouv.' : null),
+    bouton('recettes', '🍲', 'Recettes', null));
 }
 
 function bandeauOccupe() {
@@ -243,8 +259,8 @@ function bandeauOccupe() {
 function ecranConfiguration() {
   const champ = h('input', { type: 'url', placeholder: 'Colle ici le lien d\'invitation', autocomplete: 'off' });
   return h('main', { class: 'accueil' },
-    h('div', { class: 'logo' }, '🛒'),
-    h('h1', {}, 'Épicerie'),
+    h('div', { class: 'logo' }, '🍲'),
+    h('h1', {}, NOM_APP),
     h('p', {}, 'Pour commencer, ouvre le lien d\'invitation que tu as reçu (ou colle-le ci-dessous).'),
     champ,
     h('button', { class: 'principal', onclick: () => {
@@ -261,7 +277,7 @@ function ecranRejoindre() {
     h('div', { class: 'logo' }, '🛒'),
     h('h1', {}, 'Rejoindre la liste d\'épicerie'),
     h('p', {}, 'Deux étapes :'),
-    h('a', { class: 'principal', href: LIEN_APK }, '1. Télécharger l\'app Épicerie'),
+    h('a', { class: 'principal', href: LIEN_APK }, '1. Télécharger l\'app Ma Popote'),
     h('p', { class: 'petit' }, 'Ouvre le fichier téléchargé et installe-le (Android demande d\'autoriser Chrome à installer des apps : accepte). Puis reviens sur cette page.'),
     h('a', { class: 'principal', href: lienOuvrirApp(code) }, '2. Ouvrir dans l\'app'),
     h('p', { class: 'petit' }, 'L\'app s\'ouvre et se connecte toute seule à votre liste.'),
@@ -400,7 +416,7 @@ function ligneArticle(a, o) {
   return h('div', { class: 'ligne-article' + (a.coche ? ' coche' : '') + (a.temporaire ? ' attente' : '') },
     h('input', { type: 'checkbox', class: 'case', checked: a.coche, 'aria-label': 'Acheté : ' + a.nom, onchange: e => cocher(a, e.target.checked) }),
     h('button', { class: 'contenu-article', onclick: () => { if (!a.temporaire) { detailId = a.id; afficher(); } } },
-      h('span', { class: 'nom-article' }, a.nom),
+      h('span', { class: 'nom-article' }, a.nom, a.quantite ? h('span', { class: 'quantite' }, ' · ' + a.quantite) : null),
       h('span', { class: 'carte-info' }, ...infos),
       etiquettes.length ? h('span', { class: 'etiquettes' }, etiquettes) : null,
       a.ajoutePar && a.ajoutePar !== config.moi ? h('span', { class: 'petit' }, 'ajouté par ' + a.ajoutePar) : null),
@@ -469,6 +485,7 @@ function ecranArticle() {
   const fermer = () => { detailId = null; afficher(); };
   const nom = h('input', { type: 'text', value: a.nom, maxlength: 200, 'aria-label': 'Nom' });
   const recherche = h('input', { type: 'text', value: a.recherche, placeholder: a.nom, maxlength: 100, 'aria-label': 'Mots cherchés' });
+  const quantite = h('input', { type: 'text', value: a.quantite || '', placeholder: 'ex. 2 lb', maxlength: 80, 'aria-label': 'Quantité' });
   const magasin = h('select', { 'aria-label': 'Épicerie' },
     h('option', { value: '' }, 'N\'importe quelle épicerie'),
     [...new Set([...magasinsActifs(), a.magasin].filter(Boolean))].map(m => h('option', { value: m }, m)));
@@ -485,11 +502,12 @@ function ecranArticle() {
       offreAVoir(a, o) ? h('button', { class: 'secondaire large', onclick: () => voirDansCirculaire(offreAVoir(a, o)) },
         '📰 Voir dans la circulaire (' + offreAVoir(a, o).magasin + ')') : null,
       h('label', { class: 'etiquette-champ' }, 'Nom', nom),
+      h('label', { class: 'etiquette-champ' }, 'Quantité', quantite),
       h('label', { class: 'etiquette-champ' }, 'Mots cherchés dans les circulaires', recherche),
       h('p', { class: 'petit' }, 'Ex. « beurre » ou « lait 2% ». Vide = le nom de l\'article.'),
       h('label', { class: 'etiquette-champ' }, 'Épicerie', magasin),
       h('button', { class: 'principal large', onclick: async () => {
-        const rep = await action('modifier', { id: a.id, nom: nom.value, recherche: recherche.value, magasin: magasin.value }, rep => {
+        const rep = await action('modifier', { id: a.id, nom: nom.value, quantite: quantite.value, recherche: recherche.value, magasin: magasin.value }, rep => {
           Object.assign(a, rep.article);
         });
         if (rep) { detailId = null; afficher(); }
@@ -806,7 +824,7 @@ function ecranReglages() {
         h('div', {}, h('strong', {}, '⬆️ Nouvelle version de l\'app'), h('div', { class: 'petit' }, 'Version ' + apkNouveau.version + ' (installée : ' + apkInstalle + ').')),
         h('a', { class: 'principal', href: LIEN_APK }, 'Installer')) : null,
       estAndroidNavigateur() ? h('div', { class: 'ligne-reglage' },
-        h('div', {}, h('strong', {}, 'App Android'), h('div', { class: 'petit' }, 'Télécharge l\'app Épicerie (APK).')),
+        h('div', {}, h('strong', {}, 'App Android'), h('div', { class: 'petit' }, 'Télécharge l\'app Ma Popote (APK).')),
         h('a', { class: 'secondaire', href: LIEN_APK }, 'Télécharger')) : null,
       installation && !estAndroidNavigateur() ? h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Installer l\'app'), h('div', { class: 'petit' }, 'Icône sur l\'écran d\'accueil.')),
@@ -817,14 +835,15 @@ function ecranReglages() {
           if (!confirm('Déconnecter ce téléphone ? Il faudra le lien d\'invitation pour revenir.')) return;
           config.oublier(); location.reload();
         } }, 'Déconnecter')),
+      h('p', { class: 'pied' }, NOM_APP),
       h('p', { class: 'pied' }, VERSION_APP + (apkInstalle ? ' · Android ' + apkInstalle : '') + ' · circulaires : Flipp')));
 }
 
 async function inviter() {
   const lien = lienInvitation();
-  const texte = 'Rejoins notre liste d\'épicerie : ouvre ce lien sur ton téléphone (il installe l\'app Épicerie) :';
+  const texte = 'Rejoins notre liste d\'épicerie et nos recettes : ouvre ce lien sur ton téléphone (il installe l\'app Ma Popote) :';
   try {
-    if (navigator.share) await navigator.share({ title: 'Épicerie', text: texte, url: lien });
+    if (navigator.share) await navigator.share({ title: NOM_APP, text: texte, url: lien });
     else { await navigator.clipboard.writeText(lien); toast('Lien copié ✓'); }
   } catch { /* partage annulé */ }
 }
@@ -958,6 +977,206 @@ async function ajouterPhoto() {
   for (const nom of choisis) await ajouter({ nom, magasin: magasinSaisie });
 }
 
+// ------------------------------------------------------------------ Recettes
+
+function recetteOuverte() { return (donnees.recettes || []).find(r => r.id === recetteId) || null; }
+const trierRecettes = l => [...l].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+/** « 6 » -> « 6 portions » ; « 12 muffins » reste tel quel. */
+const textePortions = p => /^\d+(?:[.,]\d+)?$/.test(String(p || '').trim()) ? p + ' portion' + (parseFloat(p) > 1 ? 's' : '') : String(p || '');
+const resumeRecette = r => [textePortions(r.portions), r.prep ? 'prép. ' + r.prep : '', r.cuisson ? 'cuisson ' + r.cuisson : ''].filter(Boolean).join(' · ');
+const nouvelleRecette = () => ({ nom: '', portions: '', prep: '', cuisson: '', four: '', ingredients: '', preparation: '', etapesCuisson: '', notes: '' });
+
+function ecranRecettes() {
+  const resultats = h('div', {});
+  const majResultats = () => {
+    const toutes = trierRecettes(donnees.recettes || []);
+    const m = mots(rechercheRecette);
+    const l = m.length ? toutes.filter(r => correspond(m, indexer(r.nom + ' ' + r.ingredients))) : toutes;
+    resultats.replaceChildren(...(l.length ? l.map(r => h('button', { class: 'carte carte-circulaire', onclick: () => ouvrirRecette(r.id) },
+      h('span', { class: 'logo-recette', 'aria-hidden': 'true' }, '🍲'),
+      h('span', { class: 'carte-texte' },
+        h('span', { class: 'nom-article' }, r.nom),
+        resumeRecette(r) ? h('span', { class: 'petit' }, resumeRecette(r)) : null),
+      h('span', { class: 'fleche' }, '›')))
+      : [h('p', { class: 'vide' }, toutes.length ? 'Aucune recette pour « ' + rechercheRecette + ' ».'
+        : 'Aucune recette pour l\'instant. Touche « Nouvelle recette » pour écrire la première : ingrédients, préparation et cuisson.')]));
+  };
+  majResultats();
+  return h('div', {},
+    entete('Recettes'),
+    h('main', { class: 'principal-contenu' },
+      h('button', { class: 'principal large', onclick: () => { brouillon = nouvelleRecette(); fenetre = 'recette'; afficher(); } }, '＋ Nouvelle recette'),
+      (donnees.recettes || []).length > 3 ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher une recette ou un ingrédient',
+        autocomplete: 'off', 'aria-label': 'Chercher une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
+      resultats));
+}
+
+function ouvrirRecette(id) { recetteId = id; portionsVues = null; window.scrollTo(0, 0); afficher(); }
+
+/** Une recette : portions (− / +, seulement à l'écran), ingrédients ajustés, préparation, cuisson, notes. */
+function ecranRecette() {
+  const r = recetteOuverte();
+  const retour = () => { recetteId = null; portionsVues = null; afficher(); };
+  const base = nombrePortions(r.portions);
+  const vues = base ? (portionsVues || base) : null;
+  const facteur = base ? vues / base : 1;
+  const changer = d => { portionsVues = Math.max(1, Math.round((vues + d) * 100) / 100); afficher(); };
+  const ingredients = lireIngredients(r.ingredients);
+  const prep = lireEtapes(r.preparation), cuisson = lireEtapes(r.etapesCuisson);
+  return h('div', {},
+    entete(r.nom, retour),
+    h('main', { class: 'principal-contenu recette' },
+      base ? h('div', { class: 'portions' },
+        h('span', {}, 'Portions :'),
+        h('button', { class: 'secondaire rond', 'aria-label': 'Moins de portions', disabled: vues <= 1, onclick: () => changer(-1) }, '−'),
+        h('strong', { class: 'nb-portions', 'aria-live': 'polite' }, texteNombre(vues)),
+        h('button', { class: 'secondaire rond', 'aria-label': 'Plus de portions', onclick: () => changer(1) }, '+'),
+        facteur !== 1 ? h('button', { class: 'lien', onclick: () => { portionsVues = null; afficher(); } }, 'Revenir à ' + textePortions(r.portions)) : null)
+        : r.portions ? h('p', { class: 'petit' }, textePortions(r.portions)) : null,
+      facteur !== 1 ? h('p', { class: 'alerte douce' }, 'Quantités ajustées pour ' + texteNombre(vues) + ' portions. La recette garde ses ' + texteNombre(base) + ' portions d\'origine.') : null,
+      [r.prep ? '⏱️ Préparation ' + r.prep : '', r.cuisson ? '🔥 Cuisson ' + r.cuisson : '', r.four ? '🌡️ Four ' + r.four : ''].filter(Boolean).length
+        ? h('p', { class: 'petit' }, [r.prep ? '⏱️ Préparation ' + r.prep : '', r.cuisson ? '🔥 Cuisson ' + r.cuisson : '', r.four ? '🌡️ Four ' + r.four : ''].filter(Boolean).join(' · ')) : null,
+      h('h2', { class: 'titre-recette' }, 'Ingrédients'),
+      ingredients.length ? h('div', { class: 'ingredients' }, ingredients.map(i => h('div', { class: 'ingredient' + (facteur !== 1 && i.v !== null ? ' ajuste' : '') },
+        h('span', { class: 'qte' }, quantitePour(i, facteur)),
+        h('span', {}, i.v === null ? i.texte : i.nom))))
+        : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
+      ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,
+      prep.length ? [h('h2', { class: 'titre-recette' }, 'Préparation', r.prep ? h('span', { class: 'petit' }, ' · ' + r.prep) : null),
+        h('ol', { class: 'etapes' }, prep.map(e => h('li', {}, e)))] : null,
+      cuisson.length || r.cuisson || r.four ? [h('h2', { class: 'titre-recette' }, 'Cuisson', r.cuisson ? h('span', { class: 'petit' }, ' · ' + r.cuisson) : null,
+        r.four ? h('span', { class: 'puce-four' }, '🔥 ' + r.four) : null),
+        cuisson.length ? h('ol', { class: 'etapes' }, cuisson.map(e => h('li', {}, e))) : null] : null,
+      r.notes ? [h('h2', { class: 'titre-recette' }, 'Notes'), h('p', { class: 'notes-recette' }, r.notes)] : null,
+      h('button', { class: 'secondaire large', onclick: () => { brouillon = { ...r }; fenetre = 'recette'; afficher(); } }, '✎ Modifier la recette'),
+      h('p', { class: 'pied' }, 'Ajoutée par ' + (r.ajoutePar || '?') + (r.modifieLe ? ' · modifiée' + (r.modifiePar ? ' par ' + r.modifiePar : '') + ' le ' + jourCourt(r.modifieLe) : ''))));
+}
+
+/** Fenêtre « Nouvelle recette » / « Modifier la recette ». Les textes sont gardés exactement comme écrits. */
+function ecranModifierRecette() {
+  const b = brouillon;
+  const fermer = () => { if (aChange() && !confirm('Quitter sans enregistrer ?')) return; brouillon = null; fenetre = null; afficher(); };
+  const origine = b.id ? (donnees.recettes || []).find(r => r.id === b.id) || nouvelleRecette() : nouvelleRecette();
+  const aChange = () => Object.keys(nouvelleRecette()).some(k => String(b[k] || '') !== String(origine[k] || ''));
+  const champ = (cle, etiquette, attrs = {}) => h('label', { class: 'etiquette-champ' }, etiquette,
+    h(attrs.lignes ? 'textarea' : 'input', { id: 'rec-' + cle, type: attrs.lignes ? null : 'text', rows: attrs.lignes || null, value: b[cle] || '',
+      placeholder: attrs.exemple || '', maxlength: attrs.max || 200, 'aria-label': etiquette,
+      oninput: e => { b[cle] = e.target.value; if (attrs.apres) attrs.apres(); } }));
+  const apercu = h('div', { class: 'apercu-ingredients' });
+  const majApercu = () => {
+    const l = lireIngredients(b.ingredients);
+    apercu.replaceChildren(...(l.length ? [h('p', { class: 'petit' }, 'Compris comme :'),
+      ...l.map(i => h('div', { class: 'ingredient' }, h('span', { class: 'qte' }, i.qte || '—'), h('span', {}, i.v === null ? i.texte : i.nom)))] : []));
+  };
+  majApercu();
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
+      h('div', { class: 'feuille-entete' },
+        h('h2', {}, b.id ? 'Modifier la recette' : 'Nouvelle recette'),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      champ('nom', 'Nom de la recette', { exemple: 'ex. Pâté chinois' }),
+      h('div', { class: 'champs-temps' },
+        champ('portions', 'Portions', { exemple: 'ex. 6', max: 20 }),
+        champ('prep', 'Préparation', { exemple: 'ex. 20 min', max: 40 }),
+        champ('cuisson', 'Cuisson', { exemple: 'ex. 35 min', max: 40 }),
+        champ('four', 'Four', { exemple: 'ex. 375 °F', max: 40 })),
+      champ('ingredients', 'Ingrédients (un par ligne)', { lignes: 8, max: 20000, apres: majApercu,
+        exemple: '1 lb bœuf haché\n1 oignon, haché\n2 boîtes (398 ml) maïs en crème\n½ tasse lait' }),
+      h('p', { class: 'petit' }, 'Écris la quantité au début de la ligne : « 2 tasses de farine », « 1 ½ c. à soupe huile ». Une ligne sans nombre (« Sel et poivre ») ne change pas avec les portions.'),
+      apercu,
+      champ('preparation', 'Étapes de préparation (une par ligne)', { lignes: 6, max: 20000, exemple: 'Faire revenir le bœuf et l\'oignon.\nFaire une purée avec les pommes de terre.' }),
+      champ('etapesCuisson', 'Étapes de cuisson (une par ligne)', { lignes: 4, max: 20000, exemple: 'Monter en étages dans un plat.\nCuire au four 35 minutes.' }),
+      champ('notes', 'Notes', { lignes: 3, max: 10000, exemple: 'ex. Se congèle bien.' }),
+      h('div', { class: 'actions' },
+        h('button', { class: 'principal large', onclick: enregistrerRecette }, 'Enregistrer'),
+        b.id ? h('button', { class: 'danger', onclick: supprimerRecette }, 'Supprimer') : null,
+        h('button', { class: 'secondaire' + (b.id ? '' : ' large'), onclick: fermer }, 'Annuler'))));
+}
+
+async function enregistrerRecette() {
+  const b = brouillon;
+  if (!String(b.nom || '').trim()) { toast('Écris le nom de la recette.'); document.getElementById('rec-nom')?.focus(); return; }
+  const rep = await action('enregistrerRecette', { recette: b, par: config.moi }, rep => {
+    donnees.recettes = [...(donnees.recettes || []).filter(r => r.id !== rep.recette.id), rep.recette];
+  });
+  if (!rep) return;
+  if (brouillon === b) { brouillon = null; fenetre = null; }
+  recetteId = rep.recette.id; portionsVues = null;
+  afficher();
+}
+
+async function supprimerRecette() {
+  const b = brouillon;
+  if (!confirm('Supprimer la recette « ' + b.nom + ' » ? Elle disparaîtra aussi sur l\'autre téléphone.')) return;
+  const rep = await action('supprimerRecette', { id: b.id, par: config.moi }, () => {
+    donnees.recettes = (donnees.recettes || []).filter(r => r.id !== b.id);
+  });
+  if (!rep) return;
+  brouillon = null; fenetre = null; recetteId = null; portionsVues = null;
+  afficher();
+}
+
+/** Prépare la fenêtre « Ajouter à ma liste » : un article par ingrédient, avec la quantité pour les portions choisies. */
+function ouvrirAjoutRecette(r, facteur, vues) {
+  const lignes = [];
+  for (const i of lireIngredients(r.ingredients)) {
+    const nom = i.nomListe, quantite = quantitePour(i, facteur);
+    const meme = lignes.find(l => memeArticle(l.nom, nom)); // le même ingrédient deux fois dans la recette : une seule ligne
+    if (meme) { meme.quantite = additionner(meme.quantite, quantite); continue; }
+    const existant = donnees.liste.find(a => !a.coche && !a.temporaire && memeArticle(a.nom, nom)) || null;
+    lignes.push({ nom, quantite, coche: !existant || !!(existant.quantite && quantite), existant });
+  }
+  ajoutRecette = { recette: r.nom, portions: vues, lignes };
+  fenetre = 'ajout-recette';
+  afficher();
+}
+
+function ecranAjoutRecette() {
+  const a = ajoutRecette;
+  const fermer = () => { ajoutRecette = null; fenetre = null; afficher(); };
+  const nb = () => a.lignes.filter(l => l.coche).length;
+  const bouton = h('button', { class: 'principal large', onclick: ajouterRecetteListe });
+  const majBouton = () => { const n = nb(); bouton.textContent = n ? 'Ajouter (' + n + ')' : 'Rien à ajouter'; bouton.disabled = !n; };
+  majBouton();
+  const info = l => {
+    // Déjà dans la liste : on additionne la quantité. Sans quantité dans la liste (ex. « beurre ») : décoché d'avance.
+    if (l.existant) return !l.quantite ? 'Déjà dans la liste'
+      : l.existant.quantite ? 'Déjà dans la liste : ' + l.existant.quantite + ' → ' + additionner(l.existant.quantite, l.quantite)
+        : 'Déjà dans la liste, sans quantité (coche pour y écrire ' + l.quantite + ')';
+    const o = calculerOffres({ nom: l.nom, recherche: '', magasin: magasinSaisie, itemId: '' });
+    const r = magasinSaisie ? o.coursMagasin : o.meilleur;
+    return r ? textePrixCourt(r) + ' · ' + r.magasin : '';
+  };
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
+      h('div', { class: 'feuille-entete' },
+        h('h2', {}, 'Ajouter à ma liste'),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      h('p', { class: 'petit' }, a.recette + (a.portions ? ' · ' + texteNombre(a.portions) + ' portions' : '') + '. Décoche ce que tu as déjà à la maison.'),
+      h('div', { class: 'liste-photo' }, a.lignes.map(l => h('label', { class: 'ligne-photo ligne-ajout' + (l.coche ? '' : ' decochee') },
+        h('input', { type: 'checkbox', class: 'case', checked: l.coche, 'aria-label': 'Ajouter ' + l.nom,
+          onchange: e => { l.coche = e.target.checked; e.target.closest('.ligne-ajout').classList.toggle('decochee', !l.coche); majBouton(); } }),
+        h('span', { class: 'texte-ajout' },
+          h('span', {}, l.nom, l.quantite ? h('strong', {}, ' — ' + l.quantite) : null),
+          info(l) ? h('span', { class: 'petit' }, info(l)) : null)))),
+      magasinSaisie ? h('p', { class: 'petit' }, 'Épicerie : ' + magasinSaisie + ' (choisie dans la Liste d\'épicerie).') : null,
+      bouton));
+}
+
+async function ajouterRecetteListe() {
+  const choisis = ajoutRecette.lignes.filter(l => l.coche);
+  ajoutRecette = null; fenetre = null;
+  afficher();
+  for (const l of choisis) {
+    const ex = l.existant && donnees.liste.includes(l.existant) ? l.existant : null;
+    if (ex) {
+      if (!l.quantite) continue; // déjà dans la liste, rien à additionner
+      const quantite = additionner(ex.quantite, l.quantite);
+      await action('modifier', { id: ex.id, quantite }, rep => Object.assign(ex, rep.article));
+    } else await ajouter({ nom: l.nom, quantite: l.quantite, magasin: magasinSaisie });
+  }
+}
+
 // ------------------------------------------------------------------ actions
 
 // Changements faits sur ce téléphone : une liste relue du serveur pendant l'un d'eux est périmée (on la jette).
@@ -983,7 +1202,7 @@ async function action(nom, params, succes) {
 }
 
 async function ajouter(article) {
-  const temp = { id: 'tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), recherche: '', magasin: '', prix: '', itemId: '', image: '', ajouteLe: new Date().toISOString(),
+  const temp = { id: 'tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), recherche: '', magasin: '', prix: '', itemId: '', image: '', quantite: '', ajouteLe: new Date().toISOString(),
     ...article, ajoutePar: config.moi, coche: false, temporaire: true };
   donnees.liste.push(temp);
   afficher();
@@ -1091,7 +1310,7 @@ async function charger() {
   const tourner = oui => document.querySelectorAll('[aria-label="Actualiser"]').forEach(b => b.classList.toggle('tourne', oui));
   tourner(true);
   const signature = () => JSON.stringify([donnees.liste, donnees.circulaires, donnees.magasins, donnees.codePostal, donnees.luLe,
-    donnees.erreurLecture, donnees.utilisateurs, (cacheRabais.get() || {}).maj]);
+    donnees.erreurLecture, donnees.utilisateurs, donnees.recettes, (cacheRabais.get() || {}).maj]);
   const avant = signature();
   const version = versionLocale;
   try {

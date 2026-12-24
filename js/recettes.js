@@ -1,0 +1,170 @@
+// Recettes : lire les lignes d'ingrédients (« 2 tasses de farine »), changer les portions, additionner les quantités.
+// Pur (sans écran) : testé par outils/recettes-test.mjs.
+import { mots, normaliser } from './recherche.js';
+
+// Unités connues : forme au singulier, au pluriel, et les façons de l'écrire (sans accents, en minuscules).
+const UNITES = [
+  ['tasse', 'tasse', 'tasses', 'tasse', 'tasses', 'tas.', 'cup', 'cups'],
+  ['cs', 'c. à soupe', 'c. à soupe', 'c. a soupe', 'c.a soupe', 'c a soupe', 'c.a.s.', 'c.a.s', 'c. a s.', 'cas', 'c.s.', 'cs', 'tbsp',
+    'cuillere a soupe', 'cuilleres a soupe', 'cuil. a soupe', 'c. soupe', 'c. a table', 'c.a table', 'cuillere a table', 'cuilleres a table', 'c. table'],
+  ['ct', 'c. à thé', 'c. à thé', 'c. a the', 'c.a the', 'c a the', 'c.a.t.', 'c.a.t', 'c. a t.', 'cat', 'c.t.', 'ct', 'tsp',
+    'cuillere a the', 'cuilleres a the', 'cuil. a the', 'c. the', 'cuillere a cafe', 'cuilleres a cafe', 'c. a cafe'],
+  ['lb', 'lb', 'lb', 'lb', 'lbs', 'livre', 'livres'],
+  ['oz', 'oz', 'oz', 'oz', 'onces', 'once'],
+  ['kg', 'kg', 'kg', 'kg', 'kilo', 'kilos'],
+  ['g', 'g', 'g', 'g', 'gr', 'gramme', 'grammes'],
+  ['ml', 'ml', 'ml', 'ml', 'millilitre', 'millilitres'],
+  ['l', 'l', 'l', 'l', 'litre', 'litres'],
+  ['boite', 'boîte', 'boîtes', 'boite', 'boites', 'conserve', 'conserves', 'canne', 'cannes'],
+  ['paquet', 'paquet', 'paquets', 'paquet', 'paquets', 'pqt', 'paq.'],
+  ['sachet', 'sachet', 'sachets', 'sachet', 'sachets', 'enveloppe', 'enveloppes'],
+  ['pincee', 'pincée', 'pincées', 'pincee', 'pincees'],
+  ['gousse', 'gousse', 'gousses', 'gousse', 'gousses'],
+  ['tranche', 'tranche', 'tranches', 'tranche', 'tranches'],
+  ['botte', 'botte', 'bottes', 'botte', 'bottes'],
+  ['pot', 'pot', 'pots', 'pot', 'pots'],
+  ['contenant', 'contenant', 'contenants', 'contenant', 'contenants'],
+  ['bouteille', 'bouteille', 'bouteilles', 'bouteille', 'bouteilles'],
+  ['sac', 'sac', 'sacs', 'sac', 'sacs'],
+  ['barquette', 'barquette', 'barquettes', 'barquette', 'barquettes'],
+  ['tige', 'tige', 'tiges', 'tige', 'tiges'],
+  ['branche', 'branche', 'branches', 'branche', 'branches'],
+  ['feuille', 'feuille', 'feuilles', 'feuille', 'feuilles'],
+  ['morceau', 'morceau', 'morceaux', 'morceau', 'morceaux'],
+  ['poignee', 'poignée', 'poignées', 'poignee', 'poignees'],
+  ['douzaine', 'douzaine', 'douzaines', 'douzaine', 'douzaines'],
+  ['filet', 'filet', 'filets', 'filet', 'filets'],
+  ['brique', 'brique', 'briques', 'brique', 'briques'],
+  ['rouleau', 'rouleau', 'rouleaux', 'rouleau', 'rouleaux'],
+].map(([id, s, p, ...alias]) => ({ id, s, p, alias }));
+const PAR_ID = new Map(UNITES.map(u => [u.id, u]));
+const ALIAS = UNITES.flatMap(u => u.alias.map(a => [a, u])).sort((a, b) => b[0].length - a[0].length);
+const METRIQUES = new Set(['g', 'ml']);
+
+const FRACTIONS = { '½': 1 / 2, '¼': 1 / 4, '¾': 3 / 4, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8 };
+const JOLIES = [[1 / 4, '¼'], [1 / 3, '⅓'], [1 / 2, '½'], [2 / 3, '⅔'], [3 / 4, '¾']];
+
+/** Minuscules sans accents, même longueur que le texte d'origine (pour couper l'original au bon endroit). */
+const simple = s => String(s).normalize('NFC').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** Un nombre au début de t (à partir de i) : « 2 », « 1,5 », « 1/2 », « ½ », « 1 ½ », « 1 1/2 », « 1½ ». */
+function lireNombre(t, i) {
+  const reste = t.slice(i);
+  let m;
+  if ((m = reste.match(/^(\d+)\s*([½¼¾⅓⅔⅛⅜⅝⅞])/))) return { v: +m[1] + FRACTIONS[m[2]], fin: i + m[0].length };
+  if ((m = reste.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)/)) && +m[3]) return { v: +m[1] + m[2] / m[3], fin: i + m[0].length };
+  if ((m = reste.match(/^(\d+)\s*\/\s*(\d+)/)) && +m[2]) return { v: m[1] / m[2], fin: i + m[0].length };
+  if ((m = reste.match(/^\d+(?:[.,]\d+)?/))) return { v: parseFloat(m[0].replace(',', '.')), fin: i + m[0].length };
+  if ((m = reste.match(/^[½¼¾⅓⅔⅛⅜⅝⅞]/))) return { v: FRACTIONS[m[0]], fin: i + 1 };
+  return null;
+}
+
+/** Quantité et unité au début d'un texte : { v, v2 (intervalle « 2 à 3 »), unite, fin } ou null. */
+function lireQuantite(t) {
+  const debut = t.match(/^\s*/)[0].length;
+  const n = lireNombre(t, debut);
+  if (!n) return null;
+  let fin = n.fin, v2 = null;
+  const inter = t.slice(fin).match(/^\s*(?:-|–|à|a|ou)\s*/i);
+  if (inter) { const n2 = lireNombre(t, fin + inter[0].length); if (n2 && n2.v > n.v) { v2 = n2.v; fin = n2.fin; } }
+  let unite = null;
+  const apres = t.slice(fin).match(/^\s*/)[0].length;
+  const s = simple(t.slice(fin + apres));
+  for (const [a, u] of ALIAS) {
+    if (!s.startsWith(a)) continue;
+    const suivant = s.charAt(a.length);
+    if (a.endsWith('.') || suivant === '' || /[\s,()/]/.test(suivant)) { unite = u; fin += apres + a.length; break; }
+  }
+  // Format entre parenthèses juste après : « 1 boîte (540 ml) » (fait partie de la quantité, ne change pas avec les portions).
+  const format = t.slice(fin).match(/^\s*(\([^)]*\))/);
+  return { v: n.v, v2, unite, format: format ? format[1] : '', fin: fin + (format ? format[0].length : 0) };
+}
+
+/**
+ * Une ligne d'ingrédient : { texte, qte (texte d'origine de la quantité), v, v2, unite, format, nom, nomListe }.
+ * Sans nombre au début (« Sel et poivre », « une pincée de sel ») : v = null, nom = la ligne.
+ */
+export function lireIngredient(ligne) {
+  const texte = String(ligne || '').replace(/^\s*(?:[-•*·▪●◦]|\d+[.)](?=\s))\s*/, '').trim();
+  const q = lireQuantite(texte);
+  if (!q) return { texte, qte: '', v: null, v2: null, unite: null, format: '', nom: texte, nomListe: nomPourListe(texte) };
+  let nom = texte.slice(q.fin).trim().replace(/^(?:de |d'|d’|of )/i, '').trim();
+  if (!nom) nom = texte; // « 2 » seul : pas un ingrédient lisible
+  return { texte, qte: texte.slice(0, q.fin).trim(), v: q.v, v2: q.v2, unite: q.unite ? q.unite.id : null, format: q.format, nom, nomListe: nomPourListe(nom) };
+}
+
+/** Nom à mettre dans la liste : sans la préparation après la virgule (« Oignon, haché » -> « Oignon »), majuscule. */
+function nomPourListe(nom) {
+  const t = String(nom).split(/,|\s\(|;/)[0].trim() || String(nom).trim();
+  return t.charAt(0).toLocaleUpperCase('fr-CA') + t.slice(1);
+}
+
+/** Ingrédients d'une recette (une ligne par ingrédient ; lignes vides ignorées). */
+export const lireIngredients = texte => String(texte || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(lireIngredient);
+
+/** Étapes : une par ligne, sans la numérotation écrite à la main (« 1. », « 2) », « - »). */
+export const lireEtapes = texte => String(texte || '').split(/\r?\n/)
+  .map(l => l.trim().replace(/^(?:\d+\s*[.)-]|[-•*·])\s*/, '').trim()).filter(Boolean);
+
+/** Nombre joli : 1,5 -> « 1 ½ », 0,333 -> « ⅓ », 2,25 -> « 2 ¼ », sinon 1 décimale (2 si < 1). */
+export function texteNombre(v, unite = null) {
+  if (!Number.isFinite(v)) return '';
+  if (METRIQUES.has(unite) && v >= 10) return String(Math.round(v));
+  const entier = Math.floor(v + 0.02), reste = v - entier;
+  if (Math.abs(reste) < 0.02) return String(entier);
+  const f = JOLIES.find(([x]) => Math.abs(reste - x) < 0.03);
+  if (f) return entier ? entier + ' ' + f[1] : f[1];
+  return String(Math.round(v * (v < 1 ? 100 : 10)) / (v < 1 ? 100 : 10)).replace('.', ',');
+}
+
+/** Quantité écrite : « 2 tasses », « 1 ½ lb », « 2 à 3 », « 2 boîtes (540 ml) ». */
+export function texteQuantite(v, v2, unite, format = '') {
+  if (!Number.isFinite(v)) return '';
+  const u = unite ? PAR_ID.get(unite) : null;
+  const n = texteNombre(v, unite) + (v2 ? ' à ' + texteNombre(v2, unite) : '');
+  const mot = u ? ((v2 || v) >= 2 ? u.p : u.s) : '';
+  return [n, mot, format].filter(Boolean).join(' ');
+}
+
+/** Quantité de l'ingrédient pour un facteur de portions (1 = la recette telle qu'écrite, texte d'origine gardé). */
+export function quantitePour(ing, facteur) {
+  if (ing.v === null) return '';
+  if (Math.abs(facteur - 1) < 1e-9) return ing.qte;
+  return texteQuantite(ing.v * facteur, ing.v2 ? ing.v2 * facteur : null, ing.unite, ing.format);
+}
+
+/** Portions écrites dans la recette (« 6 », « 12 muffins », « 4 à 6 ») -> nombre, ou null. */
+export function nombrePortions(texte) {
+  const n = lireNombre(String(texte || '').trim(), 0);
+  return n && n.v > 0 ? n.v : null;
+}
+
+/** Même article ? (« Pommes de terre » = « pomme de terre », sans accents ni petits mots). */
+export function memeArticle(a, b) {
+  const cle = t => mots(t).join(' ') || normaliser(t);
+  return cle(a) !== '' && cle(a) === cle(b);
+}
+
+/**
+ * Additionne une quantité à celle déjà dans la liste.
+ * Même unité (ou sans unité des deux côtés) : somme (« 1 lb » + « 2 lb » = « 3 lb ») ; sinon les deux (« 1 lb + 500 g »).
+ * Rien dans la liste : la nouvelle quantité. Rien à ajouter : celle de la liste.
+ */
+export function additionner(existant, ajout) {
+  existant = String(existant || '').trim(); ajout = String(ajout || '').trim();
+  if (!existant) return ajout;
+  if (!ajout) return existant;
+  const parties = existant.split(/\s+\+\s+/);
+  const b = lireQuantite(ajout);
+  const fini = b && b.fin >= ajout.length - 0;
+  if (b && fini && !b.v2) {
+    for (let i = 0; i < parties.length; i++) {
+      const a = lireQuantite(parties[i]);
+      if (!a || a.v2 || a.fin < parties[i].length || a.format !== b.format) continue;
+      if ((a.unite ? a.unite.id : null) !== (b.unite ? b.unite.id : null)) continue;
+      parties[i] = texteQuantite(a.v + b.v, null, a.unite ? a.unite.id : null, a.format);
+      return parties.join(' + ');
+    }
+  }
+  return [...parties, ajout].join(' + ');
+}

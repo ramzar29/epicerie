@@ -1,7 +1,7 @@
 {
-  "name": "Épicerie",
-  "short_name": "Épicerie",
-  "description": "Circulaires des épiceries et liste d'épicerie partagée",
+  "name": "Ma Popote & Circulaires",
+  "short_name": "Ma Popote",
+  "description": "Circulaires des épiceries, liste d'épicerie partagée et recettes",
   "lang": "fr-CA",
   "id": "./",
   "start_url": "./",
