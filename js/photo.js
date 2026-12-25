@@ -88,9 +88,9 @@ async function lireMlkit(fichier, progres) {
  * Prépare la photo pour Tesseract (comme Budget) : largeur ~1600 px, puis noir et blanc par zone (seuil local de Bradley),
  * ce qui enlève les ombres et le papier gris.
  */
-async function preparerImage(fichier) {
+async function preparerImage(fichier, largeur = 1600) {
   const bitmap = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
-  const echelle = Math.min(2, 1600 / bitmap.width, 4000 / bitmap.height);
+  const echelle = Math.min(2, largeur / bitmap.width, 4000 / bitmap.height);
   const canvas = document.createElement('canvas');
   const w = canvas.width = Math.max(1, Math.round(bitmap.width * echelle));
   const ht = canvas.height = Math.max(1, Math.round(bitmap.height * echelle));
@@ -130,8 +130,17 @@ async function preparerImage(fichier) {
 }
 
 async function lireTesseract(fichier, progres, colonnes = false) {
+  const r = await lireTesseractA(fichier, progres, colonnes, 1600);
+  // Recto de fiche « 250 g | 500 g » (petits caractères) : relu en plus grand. Pas pour les étapes : elles se lisent mieux ainsi.
+  if (colonnes && r.boites.filter(b => /\d\s*[a-zé.]*\s*[|¦]/i.test(b.t)).length >= 3) {
+    try { return await lireTesseractA(fichier, (t, pct) => progres('Petits caractères : ' + t.toLowerCase(), pct), colonnes, 2600); } catch { return r; }
+  }
+  return r;
+}
+
+async function lireTesseractA(fichier, progres, colonnes, largeur) {
   progres('Préparation de l\'image…', 5);
-  const canvas = await preparerImage(fichier);
+  const canvas = await preparerImage(fichier, largeur);
   progres('Chargement du module de lecture…', 10);
   const Tesseract = await chargerTesseract();
   const worker = await Tesseract.createWorker(['fra', 'eng'], 1, {

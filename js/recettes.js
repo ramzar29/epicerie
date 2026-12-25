@@ -186,3 +186,25 @@ export function additionner(existant, ajout) {
   }
   return [...parties, ajout].join(' + ');
 }
+
+/** Minutes d'un temps écrit (« 1 h 15 », « 35 min », « 1h30 », « 20 minutes ») ou null. */
+export function minutes(texte) {
+  const t = String(texte || '').toLowerCase().replace(',', '.');
+  const hm = t.match(/(\d+(?:\.\d+)?)\s*(?:h|heures?)\s*(\d+)?/);
+  const m = t.match(/(\d+)\s*(?:min|minutes?|mn)\b/);
+  if (hm) return Math.round(Number(hm[1]) * 60 + Number(hm[2] || (m ? m[1] : 0)));
+  if (m) return Number(m[1]);
+  return null;
+}
+
+export function texteMinutes(n) {
+  if (n < 60) return n + ' min';
+  return Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + String(n % 60).padStart(2, '0') : '');
+}
+
+/** Temps total écrit, sinon préparation + cuisson additionnées (si les deux se lisent), sinon ''. */
+export function tempsTotal(r) {
+  if (r.total) return r.total;
+  const a = minutes(r.prep), b = minutes(r.cuisson);
+  return a !== null && b !== null ? texteMinutes(a + b) : '';
+}

@@ -6,9 +6,9 @@ import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meill
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS } from './photo.js';
 import { analyserPages, resumeLecture } from './recette-photo.js';
-import { lireIngredients, lireEtapes, lireEtapesGroupees, quantitePour, nombrePortions, memeArticle, additionner, texteNombre } from './recettes.js';
+import { lireIngredients, lireEtapes, lireEtapesGroupees, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.7.1';
+const VERSION_APP = 'Ma Popote · v0.8.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -936,15 +936,17 @@ function ecranPhoto() {
 }
 
 /** Ouvre l'appareil photo ou le choix d'image (doit se faire pendant le toucher). */
-function choisirImage(camera, traiter = lirePhoto) {
-  const entree = h('input', { type: 'file', accept: 'image/*', capture: camera ? 'environment' : null, style: 'display:none' });
+function choisirImage(camera, traiter = lirePhoto, { plusieurs = false } = {}) {
+  const entree = h('input', { type: 'file', accept: 'image/*', capture: camera ? 'environment' : null, multiple: plusieurs && !camera ? true : null, style: 'display:none' });
   document.body.append(entree);
   entree.addEventListener('change', () => {
-    const fichier = entree.files && entree.files[0];
+    const tous = Array.from(entree.files || []);
     entree.remove();
-    if (!fichier) return;
-    if (!fichier.type.startsWith('image/')) { toast(fichier.type === 'application/pdf' ? 'PDF refusé : fais plutôt une capture d\'écran.' : 'Ce fichier n\'est pas une image.'); return; }
-    traiter(fichier);
+    if (!tous.length) return;
+    const images = tous.filter(f => f.type.startsWith('image/'));
+    if (!images.length) { toast(tous[0].type === 'application/pdf' ? 'PDF refusé : fais plutôt une capture d\'écran.' : 'Ce fichier n\'est pas une image.'); return; }
+    if (images.length < tous.length) toast((tous.length - images.length) + ' fichier(s) ignoré(s) : pas une image.');
+    traiter(plusieurs ? images : images[0]);
   });
   entree.click();
 }
@@ -987,8 +989,8 @@ function recetteOuverte() { return (donnees.recettes || []).find(r => r.id === r
 const trierRecettes = l => [...l].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
 /** « 6 » -> « 6 portions » ; « 12 muffins » reste tel quel. */
 const textePortions = p => /^\d+(?:[.,]\d+)?$/.test(String(p || '').trim()) ? p + ' portion' + (parseFloat(p) > 1 ? 's' : '') : String(p || '');
-const resumeRecette = r => [textePortions(r.portions), r.prep ? 'prép. ' + r.prep : '', r.cuisson ? 'cuisson ' + r.cuisson : ''].filter(Boolean).join(' · ');
-const nouvelleRecette = () => ({ nom: '', categorie: '', portions: '', prep: '', cuisson: '', four: '', ingredients: '', preparation: '', etapesCuisson: '', notes: '' });
+const resumeRecette = r => [textePortions(r.portions), tempsTotal(r) ? '⏱️ ' + tempsTotal(r) : ''].filter(Boolean).join(' · ');
+const nouvelleRecette = () => ({ nom: '', categorie: '', portions: '', total: '', prep: '', cuisson: '', four: '', ingredients: '', preparation: '', etapesCuisson: '', notes: '' });
 
 // Catégories proposées au départ (l'utilisateur peut en écrire d'autres : elles s'ajoutent à la liste).
 const CATEGORIES = ['Entrée', 'Soupe', 'Plat principal', 'Accompagnement', 'Dessert', 'Déjeuner', 'Collation', 'Punch et boisson', 'Sauce'];
@@ -1086,8 +1088,8 @@ function ecranRecette() {
         facteur !== 1 ? h('button', { class: 'lien', onclick: () => { portionsVues = null; afficher(); } }, 'Revenir à ' + textePortions(r.portions)) : null)
         : r.portions ? h('p', { class: 'petit' }, textePortions(r.portions)) : null,
       facteur !== 1 ? h('p', { class: 'alerte douce' }, 'Quantités ajustées pour ' + texteNombre(vues) + ' portions. La recette garde ses ' + texteNombre(base) + ' portions d\'origine.') : null,
-      [r.prep ? '⏱️ Préparation ' + r.prep : '', r.cuisson ? '🔥 Cuisson ' + r.cuisson : '', r.four ? '🌡️ Four ' + r.four : ''].filter(Boolean).length
-        ? h('p', { class: 'petit' }, [r.prep ? '⏱️ Préparation ' + r.prep : '', r.cuisson ? '🔥 Cuisson ' + r.cuisson : '', r.four ? '🌡️ Four ' + r.four : ''].filter(Boolean).join(' · ')) : null,
+      tempsTotal(r) || r.prep || r.cuisson || r.four
+        ? h('p', { class: 'petit' }, [tempsTotal(r) ? '⏱️ ' + tempsTotal(r) + (r.total ? '' : ' en tout') : '', r.prep ? 'Préparation ' + r.prep : '', r.cuisson ? 'Cuisson ' + r.cuisson : '', r.four ? '🌡️ Four ' + r.four : ''].filter(Boolean).join(' · ')) : null,
       h('h2', { class: 'titre-recette' }, 'Ingrédients'),
       ingredients.length ? h('div', { class: 'ingredients' }, ingredients.map(i => h('div', { class: 'ingredient' + (facteur !== 1 && i.v !== null ? ' ajuste' : '') },
         h('span', { class: 'qte' }, quantitePour(i, facteur)),
@@ -1131,6 +1133,7 @@ function ecranModifierRecette() {
       champCategorie(b),
       h('div', { class: 'champs-temps' },
         champ('portions', 'Portions', { exemple: 'ex. 6', max: 20 }),
+        champ('total', 'Temps total', { exemple: 'ex. 30 min', max: 40 }),
         champ('prep', 'Préparation', { exemple: 'ex. 20 min', max: 40 }),
         champ('cuisson', 'Cuisson', { exemple: 'ex. 35 min', max: 40 }),
         champ('four', 'Four', { exemple: 'ex. 375 °F', max: 40 })),
@@ -1269,10 +1272,10 @@ function ecranPhotoRecette() {
   if (p.etape === 'choix') {
     corps.push(h('h2', {}, p.nbPhotos ? 'Photo suivante' : 'Recette depuis une photo'),
       h('div', { class: 'grille-choix' },
-        h('button', { class: 'choix', onclick: () => choisirImage(true, lirePhotoRecette) }, h('span', { class: 'gros' }, '📷'), 'Prendre une photo'),
-        h('button', { class: 'choix', onclick: () => choisirImage(false, lirePhotoRecette) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir une image')),
+        h('button', { class: 'choix', onclick: () => choisirImage(true, lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '📷'), 'Prendre une photo'),
+        h('button', { class: 'choix', onclick: () => choisirImage(false, lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir des images')),
       h('p', { class: 'petit' }, p.nbPhotos ? 'La suite de la recette (autre page, autre capture) : elle s\'ajoute à ce qui est déjà lu.'
-        : 'Un livre, une fiche, une page de magazine ou une capture d\'écran. La fiche de la recette s\'ouvrira déjà remplie : tu pourras tout corriger.'),
+        : 'Un livre, une fiche, une page de magazine ou une capture d\'écran. Recto et verso : prends-les avec l\'appareil photo, puis « Choisir des images » et sélectionne-les toutes. La fiche s\'ouvrira déjà remplie : tu pourras tout corriger.'),
       h('p', { class: 'petit' }, '🔒 La photo reste sur ce téléphone et n\'est pas gardée.'),
       p.nbPhotos ? h('button', { class: 'secondaire large', onclick: () => { p.etape = 'resultat'; afficher(); } }, 'Retour') : null);
   } else if (p.etape === 'lecture') {
@@ -1297,7 +1300,7 @@ function ecranPhotoRecette() {
           brouillon = { ...nouvelleRecette(), ...a, categorie: categorieFiltre === '-' ? '' : categorieFiltre, dePhoto: true };
           photoRecette = null; fenetre = 'recette'; afficher();
         } }, 'Ouvrir la recette')),
-      p.lignes.length ? h('p', { class: 'petit' }, 'Recette sur deux pages ? « Autre photo » ajoute la suite.') : null);
+      p.lignes.length ? h('p', { class: 'petit' }, 'Il manque une page ? « Autre photo » ajoute la suite.') : null);
   }
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
@@ -1306,26 +1309,31 @@ function ecranPhotoRecette() {
       ...corps));
 }
 
-async function lirePhotoRecette(fichier) {
+async function lirePhotoRecette(fichiers) {
   const p = photoRecette;
   if (!p) return;
+  const liste = Array.isArray(fichiers) ? fichiers : [fichiers];
   const essai = {};
   p.lecture = essai; p.etape = 'lecture'; p.statut = ''; p.pct = 5;
   afficher();
   const actif = () => photoRecette === p && p.lecture === essai && p.etape === 'lecture';
+  let rang = 0;
   const progres = (texte, pct) => {
     if (!actif()) return;
+    if (liste.length > 1) { texte = 'Photo ' + (rang + 1) + ' sur ' + liste.length + ' · ' + texte; pct = (rang * 100 + pct) / liste.length; }
     p.statut = texte; p.pct = Math.round(pct);
     const s = document.getElementById('photo-statut'), b = document.getElementById('photo-barre');
     if (s) s.textContent = texte;
     if (b) b.style.width = p.pct + '%';
   };
   try {
-    const r = await lireImage(fichier, progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
-    if (!actif()) return; // annulé
-    p.lignes.push(...r.lignes); p.moteur = r.moteur;
-    if (r.lignes.some(l => l.trim())) p.pages.push({ lignes: r.lignes, boites: r.boites || [] });
-    if (r.lignes.length) p.nbPhotos++;
+    for (rang = 0; rang < liste.length; rang++) {
+      const r = await lireImage(liste[rang], progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
+      if (!actif()) return; // annulé
+      p.lignes.push(...r.lignes); p.moteur = r.moteur;
+      if (r.lignes.some(l => l.trim())) p.pages.push({ lignes: r.lignes, boites: r.boites || [] });
+      if (r.lignes.length) p.nbPhotos++;
+    }
     p.etape = 'resultat';
     afficher();
   } catch (e) {
