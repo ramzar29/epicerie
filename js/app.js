@@ -4,11 +4,11 @@ import { mots, separerNom, rechercheParDefaut, indexer, correspond, normaliser }
 import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
-import { lireImage, proposer, MOTEURS } from './photo.js';
+import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js';
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.9.0';
+const VERSION_APP = 'Ma Popote · v0.10.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -34,7 +34,7 @@ let categorieFiltre = '';  // onglet Recettes : catégorie choisie ('' = toutes)
 let brouillon = null;      // fenêtre 'recette' : recette en cours de modification (copie)
 let ajoutRecette = null;   // fenêtre 'ajout-recette' : { recette, portions, lignes: [{ nom, quantite, coche, existant }] }
 let photoRecette = null;   // fenêtre 'photo-recette' : { etape: 'choix' | 'lecture' | 'resultat', moteur, lignes (toutes les photos), nbPhotos }
-let pasAPas = null;        // fenêtre 'pas-a-pas' : { etape: 'plat' | 'ingredients' | 'etape', plat, pagesIng, etapes, courant }
+let recadrage = null;      // recadrer la photo du plat (sans le scanner) : { bm, coins, fini }
 let lecture = null;        // lecture d'une photo en cours par-dessus tout : { statut, pct, moteur } (cartes d'étapes, ingrédients, pas à pas)
 let photoEnGrand = null;   // photo du plat montrée en grand : référence « n:cle »
 let photo = null;          // fenêtre Photo : { etape: 'choix' | 'lecture' | 'resultat', moteur, articles: [{ t, coche, raison }] }
@@ -201,11 +201,11 @@ function afficher() {
     if (fenetre === 'ajout-recette' && ajoutRecette) racine.append(ecranAjoutRecette());
     if (fenetre === 'photo-recette' && photoRecette) racine.append(ecranPhotoRecette());
     if (fenetre === 'nouvelle-recette') racine.append(ecranNouvelleRecette());
-    if (fenetre === 'pas-a-pas' && pasAPas) racine.append(ecranPasAPas());
     if (photoEnGrand) racine.append(ecranPhotoEnGrand());
+    if (recadrage) racine.append(ecranRecadrage());
     if (lecture) racine.append(ecranLecture());
   }
-  document.body.classList.toggle('bloque', !!(detailId || fenetre || photoEnGrand || lecture));
+  document.body.classList.toggle('bloque', !!(detailId || fenetre || photoEnGrand || lecture || recadrage));
   const pz = racine.querySelector('.pages-zoom');
   if (pz) pz.scrollLeft = gauchePages;
   window.scrollTo(0, y);
@@ -222,7 +222,7 @@ function afficher() {
 // Bouton Retour du téléphone : ferme la fiche, la fenêtre ou la circulaire ouverte (comme ←/✕).
 let etapeRetour = false, ignorerRetour = false;
 function synchroniserRetour() {
-  const ouverte = !!(lecture || photoEnGrand || detailId || fenetre || flyerOuvert || retourCirculaire || (onglet === 'recettes' && recetteId));
+  const ouverte = !!(lecture || recadrage || photoEnGrand || detailId || fenetre || flyerOuvert || retourCirculaire || (onglet === 'recettes' && recetteId));
   if (ouverte && !etapeRetour) { history.pushState({ feuille: true }, ''); etapeRetour = true; }
   else if (!ouverte && etapeRetour) { etapeRetour = false; ignorerRetour = true; history.back(); }
 }
@@ -235,8 +235,9 @@ window.addEventListener('popstate', () => {
 function fermerDessus() {
   if (lecture) { lecture = null; afficher(); return true; }
   if (photoEnGrand) { photoEnGrand = null; afficher(); return true; }
+  if (recadrage) { recadrage = null; afficher(); return true; }
   if (fenetre === 'qr') fenetre = 'reglages';
-  else if (fenetre) { fenetre = null; photo = null; brouillon = null; ajoutRecette = null; photoRecette = null; pasAPas = null; }
+  else if (fenetre) { fenetre = null; photo = null; brouillon = null; ajoutRecette = null; photoRecette = null; }
   else if (detailId) detailId = null;
   else if (retourCirculaire && !flyerOuvert) { revenirCirculaire(); return true; }
   else if (flyerOuvert) { flyerOuvert = null; seulementChangements = false; }
@@ -1190,7 +1191,7 @@ function ecranModifierRecette() {
         champ('cuisson', 'Cuisson', { exemple: 'ex. 35 min', max: 40 }),
         champ('four', 'Four', { exemple: 'ex. 375 °F', max: 40 })),
       h('div', { class: 'relire' }, h('span', { class: 'petit' }, 'Il en manque ?'),
-        h('button', { class: 'secondaire petit-bouton', onclick: () => choisirImage(true, f => relireIngredients(b, f), { plusieurs: true }) }, '📷 Relire les ingrédients'),
+        h('button', { class: 'secondaire petit-bouton', onclick: () => prendrePhoto(f => relireIngredients(b, f), { plusieurs: true }) }, '📷 Relire les ingrédients'),
         h('button', { class: 'secondaire petit-bouton', 'aria-label': 'Relire les ingrédients depuis une image', onclick: () => choisirImage(false, f => relireIngredients(b, f), { plusieurs: true }) }, '🖼️')),
       champ('ingredients', 'Ingrédients (un par ligne)', { lignes: 8, max: 20000, apres: majApercu,
         exemple: '1 lb bœuf haché\n1 oignon, haché\n2 boîtes (398 ml) maïs en crème\n½ tasse lait' }),
@@ -1337,7 +1338,7 @@ function ecranPhotoRecette() {
   if (p.etape === 'choix') {
     corps.push(h('h2', {}, p.nbPhotos ? 'Photo suivante' : 'Recette depuis une photo'),
       h('div', { class: 'grille-choix' },
-        h('button', { class: 'choix', onclick: () => choisirImage(true, lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '📷'), 'Prendre une photo'),
+        h('button', { class: 'choix', onclick: () => prendrePhoto(lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '📷'), scannerDispo() ? 'Scanner les pages' : 'Prendre une photo'),
         h('button', { class: 'choix', onclick: () => choisirImage(false, lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir des images')),
       h('p', { class: 'petit' }, p.nbPhotos ? 'La suite de la recette (autre page, autre capture) : elle s\'ajoute à ce qui est déjà lu.'
         : 'Un livre, une fiche, une page de magazine ou une capture d\'écran. Recto et verso : prends-les avec l\'appareil photo, puis « Choisir des images » et sélectionne-les toutes. La fiche s\'ouvrira déjà remplie : tu pourras tout corriger.'),
@@ -1396,7 +1397,7 @@ async function lirePhotoRecette(fichiers) {
       const r = await lireImage(liste[rang], progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return; // annulé
       p.lignes.push(...r.lignes); p.moteur = r.moteur;
-      if (r.lignes.some(l => l.trim())) p.pages.push({ lignes: r.lignes, boites: r.boites || [] });
+      if (r.lignes.some(l => l.trim())) p.pages.push({ lignes: r.lignes, boites: r.boites || [], bandes: r.bandes || [] });
       if (r.lignes.length) p.nbPhotos++;
     }
     p.etape = 'resultat';
@@ -1480,10 +1481,13 @@ async function preparerPhotoPlat(fichier) {
 
 /** Haut de la fiche : photo du plat (📷 / 🖼️ / 🗑️). Envoyée en enregistrant la recette. */
 function champPhotoPlat(b) {
-  const choisir = camera => choisirImage(camera, async f => {
+  // Scanner (APK) : déjà recadrée et redressée. Sinon : écran de recadrage (4 coins, ↻).
+  const garder = async f => {
     try { b.photoNouvelle = await preparerPhotoPlat(f); b.photoEnlevee = false; afficher(); }
     catch (e) { console.warn('photo du plat', e); toast('Cette image ne peut pas être lue.'); }
-  });
+  };
+  const recadrer = f => ouvrirRecadrage(f, garder);
+  const choisir = camera => camera && scannerDispo() ? prendrePhoto(garder) : choisirImage(camera, recadrer);
   const apercu = b.photoNouvelle ? h('img', { class: 'apercu-plat', src: b.photoNouvelle.grande, alt: 'Photo du plat' })
     : b.photo && !b.photoEnlevee ? imagePhoto(b.photo, 'g', { class: 'apercu-plat', alt: 'Photo du plat' }) : null;
   return h('div', { class: 'champ-photo-plat' },
@@ -1524,7 +1528,7 @@ function editeurEtapes(b, cle, titre) {
     h('div', { class: 'actions-etape' },
       petit('↑', { 'aria-label': 'Monter l\'étape ' + (i + 1), disabled: i === 0, onclick: () => bouger(i, -1) }),
       petit('↓', { 'aria-label': 'Descendre l\'étape ' + (i + 1), disabled: i === cartes.length - 1, onclick: () => bouger(i, 1) }),
-      petit('📷 Relire', { 'aria-label': 'Relire l\'étape ' + (i + 1) + ' avec une photo', onclick: () => choisirImage(true, f => relireEtape(b, cle, c, f), { plusieurs: true }) }),
+      petit('📷 Relire', { 'aria-label': 'Relire l\'étape ' + (i + 1) + ' avec une photo', onclick: () => prendrePhoto(f => relireEtape(b, cle, c, f), { plusieurs: true }) }),
       petit('🖼️', { 'aria-label': 'Relire l\'étape ' + (i + 1) + ' depuis une image', onclick: () => choisirImage(false, f => relireEtape(b, cle, c, f), { plusieurs: true }) }),
       petit('🗑️', { 'aria-label': 'Supprimer l\'étape ' + (i + 1), onclick: () => {
         if ((c.titre.trim() || c.points.trim()) && !confirm('Supprimer l\'étape ' + (i + 1) + ' ?')) return;
@@ -1581,7 +1585,7 @@ async function lirePages(fichiers) {
     for (rang = 0; rang < liste.length; rang++) {
       const r = await lireImage(liste[rang], progres, m => { if (actif() && moi.moteur !== m) { moi.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return null;
-      if (r.lignes.some(l => l.trim())) pages.push({ lignes: r.lignes, boites: r.boites || [] });
+      if (r.lignes.some(l => l.trim())) pages.push({ lignes: r.lignes, boites: r.boites || [], bandes: r.bandes || [] });
     }
   } catch (e) {
     console.warn('lecture', e);
@@ -1608,7 +1612,7 @@ function ecranLecture() {
       h('button', { class: 'secondaire large', onclick: () => { lecture = null; afficher(); } }, 'Annuler')));
 }
 
-// ------------------------------------------------------------------ Nouvelle recette : 3 façons, dont le pas à pas (0.9.0)
+// ------------------------------------------------------------------ Nouvelle recette : depuis des photos ou à la main
 
 const choixLigne = (icone, titre, texte, faire) => h('button', { class: 'carte carte-circulaire choix-ligne', onclick: faire },
   h('span', { class: 'logo-recette', 'aria-hidden': 'true' }, icone),
@@ -1622,83 +1626,139 @@ function ecranNouvelleRecette() {
     h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
       h('div', { class: 'feuille-entete' }, h('h2', {}, 'Nouvelle recette'), h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
       h('div', { class: 'choix-recette' },
-        choixLigne('📷', 'Pas à pas', 'Photo du plat, des ingrédients, puis une photo par étape.', () => {
-          pasAPas = { etape: 'plat', plat: null, pagesIng: [], etapes: [], courant: 0 }; fenetre = 'pas-a-pas'; afficher();
-        }),
-        choixLigne('🖼️', 'Toutes les photos d\'un coup', 'Recto et verso déjà pris : choisis-les ensemble.', () => {
+        choixLigne('📷', 'Depuis des photos', 'Recto et verso de la fiche, un livre, une capture d\'écran : toutes les photos d\'un coup.', () => {
           photoRecette = { etape: 'choix', lignes: [], pages: [], nbPhotos: 0 }; fenetre = 'photo-recette'; afficher();
         }),
         choixLigne('✍️', 'Écrire à la main', 'Une fiche vide à remplir.', () => { brouillon = { ...nouvelleRecette(), categorie: cat }; fenetre = 'recette'; afficher(); })),
       h('p', { class: 'petit' }, '🔒 Le texte est lu sur ce téléphone. Seule la photo du plat est gardée (dans ta feuille Google).')));
 }
 
-function ecranPasAPas() {
-  const p = pasAPas;
-  const rien = !p.plat && !p.pagesIng.length && !p.etapes.some(Boolean);
-  const fermer = () => { if (!rien && !confirm('Quitter sans garder cette recette ?')) return; pasAPas = null; fenetre = null; afficher(); };
-  const encore = () => pasAPas === p;
-  const deux = (texte, faire, opts = {}) => h('div', { class: 'boutons-pas' },
-    h('button', { class: 'principal', onclick: () => choisirImage(true, faire, opts) }, '📷 ' + texte),
-    h('button', { class: 'secondaire', 'aria-label': texte + ' : choisir une image', onclick: () => choisirImage(false, faire, opts) }, '🖼️'));
-  const corps = [];
-  if (p.etape === 'plat') {
-    corps.push(h('p', { class: 'pas' }, '1 / 3 · Photo du plat'),
-      p.plat ? h('img', { class: 'apercu-plat', src: p.plat.grande, alt: 'Photo du plat' }) : h('div', { class: 'apercu-plat vide-plat', 'aria-hidden': 'true' }, '🍲'),
-      deux(p.plat ? 'Reprendre' : 'Photo du plat', async f => {
-        try { const x = await preparerPhotoPlat(f); if (encore()) { p.plat = x; afficher(); } }
-        catch (e) { console.warn('photo du plat', e); toast('Cette image ne peut pas être lue.'); }
-      }),
-      h('button', { class: (p.plat ? 'principal' : 'secondaire') + ' large', onclick: () => { p.etape = 'ingredients'; afficher(); } }, p.plat ? 'Suivant ➜' : 'Passer ➜'));
-  } else if (p.etape === 'ingredients') {
-    const a = analyserPages(p.pagesIng), ing = lireIngredients(a.ingredients);
-    corps.push(h('p', { class: 'pas' }, '2 / 3 · Ingrédients'),
-      p.pagesIng.length ? h('div', { class: 'carte' }, h('div', { class: 'nom-article' }, a.nom || '(nom à écrire)'),
-        h('div', { class: 'petit' }, [a.portions ? textePortions(a.portions) : '', a.total ? '⏱️ ' + a.total : '',
-          ing.length + (ing.length > 1 ? ' ingrédients' : ' ingrédient')].filter(Boolean).join(' · ')))
-        : h('p', { class: 'petit' }, 'Prends la photo de la liste des ingrédients (le recto de la fiche, avec le nom et le temps). S\'il en faut plusieurs, prends-les une après l\'autre.'),
-      ing.length ? h('div', { class: 'apercu-ingredients' }, ing.map(i => h('div', { class: 'ingredient' }, h('span', { class: 'qte' }, i.qte || '—'), h('span', {}, i.v === null ? i.texte : i.nom)))) : null,
-      deux(p.pagesIng.length ? 'Autre photo' : 'Photo des ingrédients', async f => {
-        const pages = await lirePages(f);
-        if (pages && encore()) { p.pagesIng.push(...pages); afficher(); }
-      }, { plusieurs: true }),
-      h('div', { class: 'deux-boutons' },
-        h('button', { class: 'secondaire', onclick: () => { p.etape = 'plat'; afficher(); } }, '← Retour'),
-        h('button', { class: 'principal', onclick: () => { p.etape = 'etape'; p.courant = 0; afficher(); } }, 'Suivant ➜')));
-  } else {
-    const n = p.courant + 1, e = p.etapes[p.courant], faites = p.etapes.filter(Boolean).length;
-    corps.push(h('p', { class: 'pas' }, '3 / 3 · Les étapes' + (faites ? ' (' + faites + ' lue' + (faites > 1 ? 's' : '') + ')' : '')),
-      e ? h('div', { class: 'carte' }, h('ol', { class: 'etapes numerotees' }, h('li', { class: 'etape' }, h('span', { class: 'num-etape' }, String(n)),
-        h('div', {}, e.titre ? h('strong', { class: 'titre-etape' }, e.titre) : null,
-          e.points.length ? h('ul', { class: 'points-etape' }, e.points.map(x => h('li', {}, x))) : null))))
-        : h('p', { class: 'petit' }, 'Prends la photo de l\'étape ' + n + ' seulement : son numéro, son titre et ses points.'),
-      deux(e ? 'Reprendre l\'étape ' + n : 'Photo de l\'étape ' + n, async f => {
-        const pages = await lirePages(f);
-        if (!pages || !encore()) return;
-        const x = etapeDePages(pages);
-        if (!x.titre && !x.points.length) { toast('Aucun texte lisible sur cette photo.'); return; }
-        p.etapes[p.courant] = x;
-        afficher();
-      }, { plusieurs: true }),
-      h('div', { class: 'deux-boutons' },
-        h('button', { class: 'secondaire', onclick: () => { if (p.courant > 0) p.courant--; else p.etape = 'ingredients'; afficher(); } }, '← Retour'),
-        e ? h('button', { class: 'principal', onclick: () => { p.courant++; afficher(); } }, 'Étape ' + (n + 1) + ' ➜') : null),
-      h('button', { class: (e ? 'secondaire' : 'principal') + ' large', onclick: terminerPasAPas }, '✔ Terminé'));
+
+// ------------------------------------------------------------------ Scanner (APK 0.5.0) et recadrage (0.10.0)
+
+/** 📷 : le scanner de Google dans l'APK (trouve les bords, redresse, plusieurs pages), sinon l'appareil photo. */
+async function prendrePhoto(traiter, { plusieurs = false } = {}) {
+  if (!scannerDispo()) { choisirImage(true, traiter, { plusieurs }); return; }
+  try {
+    const f = await scanner(plusieurs ? 10 : 1);
+    if (f.length) traiter(plusieurs ? f : f[0]);
+  } catch (e) {
+    console.warn('scanner', e);
+    choisirImage(true, traiter, { plusieurs }); // scanner indisponible (services Google) : appareil photo
   }
-  return h('div', { class: 'fond', onclick: ev => { if (ev.target === ev.currentTarget) fermer(); } },
-    h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
-      h('div', { class: 'feuille-entete' }, h('h2', {}, 'Recette pas à pas'), h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
-      ...corps));
 }
 
-/** Fin du pas à pas : la fiche s'ouvre remplie (à vérifier), avec la photo du plat prête à envoyer. */
-function terminerPasAPas() {
-  const p = pasAPas;
-  const a = p.pagesIng.length ? analyserPages(p.pagesIng) : {};
-  const etapes = p.etapes.filter(Boolean);
-  brouillon = { ...nouvelleRecette(), ...a, categorie: categorieFiltre === '-' ? '' : categorieFiltre,
-    preparation: etapes.length ? texteDesEtapes(etapes) : (a.preparation || ''), dePhoto: true, photoNouvelle: p.plat || null };
-  pasAPas = null; fenetre = 'recette';
-  afficher();
+/** Écran de recadrage : 4 coins à placer sur les bords de la photo, ↻ pour tourner ; la photo est redressée. */
+async function ouvrirRecadrage(fichier, fini) {
+  try {
+    const bm = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
+    recadrage = { bm, coins: [[0.03, 0.03], [0.97, 0.03], [0.97, 0.97], [0.03, 0.97]], fini };
+    afficher();
+  } catch (e) { console.warn('recadrage', e); toast('Cette image ne peut pas être lue.'); }
+}
+
+/** Tourne l'image d'un quart de tour (sens des aiguilles). */
+function tournerImage(bm) {
+  const c = document.createElement('canvas'); c.width = bm.height; c.height = bm.width;
+  const x = c.getContext('2d'); x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(bm, 0, 0);
+  return c;
+}
+
+function ecranRecadrage() {
+  const r = recadrage;
+  const W = r.bm.width, H = r.bm.height;
+  const zone = h('div', { class: 'zone-recadrage' });
+  const toile = h('canvas', { class: 'toile-recadrage' });
+  toile.width = W; toile.height = H;
+  toile.getContext('2d').drawImage(r.bm, 0, 0);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.classList.add('cadre-recadrage');
+  const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  svg.append(poly);
+  const poignees = r.coins.map((c, i) => h('span', { class: 'coin-recadrage', role: 'slider', 'aria-label': ['Coin en haut à gauche', 'Coin en haut à droite', 'Coin en bas à droite', 'Coin en bas à gauche'][i] }));
+  const placer = () => {
+    poly.setAttribute('points', r.coins.map(([x, y]) => (x * 100) + ',' + (y * 100)).join(' '));
+    poignees.forEach((p, i) => { p.style.left = (r.coins[i][0] * 100) + '%'; p.style.top = (r.coins[i][1] * 100) + '%'; });
+  };
+  poignees.forEach((p, i) => p.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    p.setPointerCapture(e.pointerId);
+    const bouger = ev => {
+      const b = zone.getBoundingClientRect();
+      r.coins[i] = [Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)), Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height))];
+      placer();
+    };
+    const fin = () => { p.removeEventListener('pointermove', bouger); p.removeEventListener('pointerup', fin); p.removeEventListener('pointercancel', fin); };
+    p.addEventListener('pointermove', bouger); p.addEventListener('pointerup', fin); p.addEventListener('pointercancel', fin);
+  }));
+  zone.append(toile, svg, ...poignees);
+  placer();
+  const fermer = () => { recadrage = null; afficher(); };
+  return h('div', { class: 'fond-recadrage', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Recadrer la photo' },
+    h('p', { class: 'aide-recadrage' }, 'Place les 4 coins sur les bords de la photo du plat.'),
+    zone,
+    h('div', { class: 'boutons-recadrage' },
+      h('button', { class: 'secondaire', onclick: fermer }, 'Annuler'),
+      h('button', { class: 'secondaire', 'aria-label': 'Tourner d\'un quart de tour', onclick: async () => {
+        const c = tournerImage(r.bm);
+        const nb = await createImageBitmap(c); c.width = c.height = 0;
+        r.bm.close && r.bm.close(); r.bm = nb;
+        r.coins = r.coins.map(([x, y]) => [1 - y, x]); r.coins = [r.coins[3], r.coins[0], r.coins[1], r.coins[2]];
+        afficher();
+      } }, '↻ Tourner'),
+      h('button', { class: 'principal', onclick: async () => {
+        const c = redresser(r.bm, r.coins);
+        const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92));
+        c.width = c.height = 0;
+        r.bm.close && r.bm.close();
+        recadrage = null; afficher();
+        r.fini(new File([blob], 'plat.jpg', { type: 'image/jpeg' }));
+      } }, '✔ Valider')));
+}
+
+/** Coins (fractions) -> image droite (perspective corrigée), au plus 1600 px. */
+function redresser(bm, coins) {
+  const P = coins.map(([x, y]) => [x * bm.width, y * bm.height]);
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let w = Math.max(dist(P[0], P[1]), dist(P[3], P[2])), hh = Math.max(dist(P[0], P[3]), dist(P[1], P[2]));
+  const e = Math.min(1, 1600 / Math.max(w, hh)); w = Math.max(1, Math.round(w * e)); hh = Math.max(1, Math.round(hh * e));
+  const Hm = homographie([[0, 0], [w, 0], [w, hh], [0, hh]], P);
+  const src = document.createElement('canvas'); src.width = bm.width; src.height = bm.height;
+  const sx = src.getContext('2d', { willReadFrequently: true }); sx.drawImage(bm, 0, 0);
+  const sp = sx.getImageData(0, 0, bm.width, bm.height).data;
+  src.width = src.height = 0;
+  const out = document.createElement('canvas'); out.width = w; out.height = hh;
+  const ox = out.getContext('2d'); const img = ox.createImageData(w, hh); const op = img.data;
+  for (let v = 0; v < hh; v++) for (let u = 0; u < w; u++) {
+    const z = Hm[6] * u + Hm[7] * v + 1;
+    const x = Math.min(bm.width - 1, Math.max(0, Math.round((Hm[0] * u + Hm[1] * v + Hm[2]) / z)));
+    const y = Math.min(bm.height - 1, Math.max(0, Math.round((Hm[3] * u + Hm[4] * v + Hm[5]) / z)));
+    const i = (y * bm.width + x) * 4, o = (v * w + u) * 4;
+    op[o] = sp[i]; op[o + 1] = sp[i + 1]; op[o + 2] = sp[i + 2]; op[o + 3] = 255;
+  }
+  ox.putImageData(img, 0, 0);
+  return out;
+}
+
+/** Homographie qui envoie 4 points de (de) sur 4 points de (vers) : 8 coefficients (h22 = 1). */
+function homographie(de, vers) {
+  const A = [], B = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = de[i], [X, Y] = vers[i];
+    A.push([x, y, 1, 0, 0, 0, -x * X, -y * X]); B.push(X);
+    A.push([0, 0, 0, x, y, 1, -x * Y, -y * Y]); B.push(Y);
+  }
+  // Élimination de Gauss.
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [B[c], B[p]] = [B[p], B[c]];
+    for (let r = 0; r < 8; r++) if (r !== c) {
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k];
+      B[r] -= f * B[c];
+    }
+  }
+  return B.map((b, i) => b / A[i][i]);
 }
 
 // ------------------------------------------------------------------ actions

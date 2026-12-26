@@ -153,7 +153,7 @@ export function resumeLecture(r) {
 // dessous, sur 2 ou 3 colonnes. On range chaque ligne sous le titre d'étape au-dessus d'elle, dans la même colonne.
 
 // Case à cocher au début d'une ligne, souvent mal lue : ☐, « O », « D », « QI », « [1 », « fa) », « © »… (suivie d'une majuscule).
-const PUCE = /^\s*(?:[☐□■▢◻❑•·●▪◦✓✔口]\s*|(?:[\[(][oO0QDIl1|]?[\])]?|[oO0QDIl|©®]{1,2}\)?|fa\)|=»|->|→|[«»+*=.¢])\s+(?=\p{Lu}))/u;
+const PUCE = /^\s*(?:[☐□■▢◻❑•·●▪◦✓✔口]\s*|(?:[\[(][oO0QDIl1|]?[\])]?|[oO0QDIJl1|©®]{1,2}\)?|fa\)|=»|->|→|[«»+*=.¢])\s+(?=\p{Lu}))/u;
 /** « Ya tasse », « ¥z des épices » : ½ mal lu par la lecture de secours. */
 const corrigerFractions = t => t.replace(/(^|\s)(?:Ya|Yz|¥z|¥2|Y2|%2)(?=\s)/g, '$1½').replace(/(^|\s)(?:Y4|¥4)(?=\s)/g, '$1¼')
   .replace(/(^|[\s(])(?:Ya|Yz|¥z|¥2|Y2|%2|Va|Vz|V2)\s?(?=tasse|c\.|c\s|lb)/g, '$1½ '); // « Yatasse »
@@ -222,6 +222,93 @@ export function ordonnerEtapes(boites) {
     etapes: groupes.filter(g => g.titre || g.points.length).map(g => ({ n: g.n, titre: g.titre, points: g.points })),
     notes: notes.sort((x, y) => x.h - y.h).map(b => b.t.replace(/^\*+\s*/, ''))
   };
+}
+
+/**
+ * Fiche d'étapes avec des bandes de couleur (0.10.0) : chaque bande est le titre d'une étape ; sa zone va de la bande jusqu'à
+ * la bande suivante de la même colonne. Le reste de la page (colonne de côté, encadrés) est ignoré.
+ * boites : lignes lues [{ t, g, d, h, b }] ; bandes : [{ g, d, h, b, titre }] (mêmes coordonnées). -> { avant: [], etapes, notes } ou null.
+ */
+export function etapesParBandes(boites, bandes) {
+  // Bandes de variantes (« 2 | Former les boulettes ») et pastilles « Changer | … » : pas des étapes.
+  const B = (bandes || []).filter(x => !/changer\s*[|:¦]/i.test(x.titre || '') && !/^\s*\d{1,2}\s*[|¦│]/.test(x.titre || ''));
+  if (B.length < 2) return null;
+  const L = [];
+  for (const b of boites || []) {
+    const brut = corrigerFractions(String(b.t || '').replace(/\s+/g, ' ').trim());
+    if (/^\s*(?:→|->|=>|➔|➜|>)/.test(brut)) continue;                  // « → Porc haché : même instruction que ci-dessus. »
+    const puce = PUCE.test(brut);
+    const t = brut.replace(PUCE, '').trim();
+    if (t && utile(t) && !/\bchanger\s*[|:¦]/i.test(t)) L.push({ ...b, t, puce, etoile: /^\*/.test(brut) });
+  }
+  const hLigne = mediane(L.map(b => b.b - b.h)) || 10;
+  const basPage = L.length ? Math.max(...L.map(b => b.h)) : 0;
+  const recouvre = (a, z) => Math.min(a.d, z.d) - Math.max(a.g, z.g);
+  const etapes = B.map(z => {
+    const larg = z.d - z.g, hb = z.b - z.h;
+    // Bas de la zone : la bande suivante dessous, dans la même colonne.
+    const dessous = B.filter(o => o !== z && o.h > z.b && recouvre(o, z) > 0.5 * larg).map(o => o.h);
+    const bas = dessous.length ? Math.min(...dessous) : Infinity;
+    let titre = String(z.titre || '').replace(/\s*[|¦]\s*$/, '').trim(), n = null;
+    const m = titre.match(/^(\d{1,2})\s*[.)\-–]?\s+(.+)$/);
+    if (m) { n = +m[1]; titre = m[2]; }
+    // Numéro dans une case au-dessus de la bande (coin de la photo de l'étape).
+    if (n === null) {
+      const num = L.filter(x => /^\d{1,2}\s*[.)]?$/.test(x.t) && x.b <= z.h + hb && x.g >= z.g - 0.08 * larg && x.g <= z.g + 0.3 * larg && z.h - x.b < 2.5 * larg)
+        .sort((x, y) => y.b - x.b)[0];
+      if (num) n = parseInt(num.t, 10);
+    }
+    const lignes = L.filter(x => {
+      const mx = (x.g + x.d) / 2, my = (x.h + x.b) / 2;
+      if (my <= z.b - 0.2 * hb || x.h >= bas - 0.3 * hLigne) return false;   // la bande elle-même, ou plus bas que la zone
+      if (mx < z.g - 0.04 * larg || mx > z.d + 0.04 * larg) return false;   // autre colonne
+      if (/^\d{1,2}\s*[.)]?$/.test(x.t)) return false;                      // numéro d'une autre étape
+      if (x.etoile && x.h > basPage - 3 * hLigne) return false;              // « ** Cuire jusqu'à… » en bas de page
+      return true;
+    }).sort((x, y) => x.h - y.h || x.g - y.g);
+    return { z, n, titre: casse(titre.replace(/^\W+/, '')), points: points(lignes) };
+  });
+  // Ordre : par numéro s'ils sont tous lus (et différents), sinon rangée par rangée, de gauche à droite.
+  const nums = etapes.map(e => e.n);
+  if (nums.every(x => x !== null) && new Set(nums).size === nums.length) etapes.sort((x, y) => x.n - y.n);
+  else {
+    const hb = mediane(B.map(z => z.b - z.h)) || 1;
+    etapes.sort((x, y) => (Math.abs(x.z.h - y.z.h) < 2 * hb ? 0 : x.z.h - y.z.h) || x.z.g - y.z.g);
+  }
+  return { avant: [], etapes: etapes.filter(e => e.titre || e.points.length).map((e, i) => ({ n: i + 1, titre: e.titre, points: e.points })), notes: [] };
+}
+
+/**
+ * Titres d'étapes numérotés en majuscules (« 1. RÔTIR LES CAROTTES », Goodfood : bande bleu pâle presque comme la page)
+ * -> fausses bandes pour etapesParBandes. Un titre manqué dans la grille (rangée × colonne) est deviné, sans titre.
+ */
+export function bandesDeTitres(boites) {
+  const T = [];
+  for (const b of boites || []) {
+    const t = String(b.t || '').replace(/\s+/g, ' ').trim();
+    const m = t.match(/^(\d{1,2})\s*[.,)\-–]\s*(.{3,60})$/);
+    if (!m) continue;
+    const l = m[2].match(/\p{L}/gu) || [], maj = m[2].match(/\p{Lu}/gu) || [];
+    if (l.length >= 4 && maj.length >= 0.75 * l.length) T.push({ g: b.g, d: b.d, h: b.h, b: b.b, titre: m[1] + '. ' + m[2] });
+  }
+  if (T.length < 2) return [];
+  const hl = mediane(T.map(x => x.b - x.h)) || 10;
+  const rangees = [], cols = [];
+  for (const x of T) {
+    const r = rangees.find(q => Math.abs(q.h - x.h) < 3 * hl); if (r) r.l.push(x); else rangees.push({ h: x.h, l: [x] });
+    if (!cols.some(c => Math.abs(c - x.g) < 6 * hl)) cols.push(x.g);
+  }
+  cols.sort((a, b) => a - b);
+  const ecarts = cols.slice(1).map((c, i) => c - cols[i]);
+  const largeur = ecarts.length ? Math.min(...ecarts) * 0.95 : Math.max(...(boites || []).map(b => b.d)) - Math.min(...T.map(x => x.g));
+  const res = T.map(x => ({ ...x, d: x.g + largeur }));
+  if (rangees.length >= 2 && cols.length >= 2) for (const r of rangees) for (const c of cols) {
+    if (r.l.some(x => Math.abs(x.g - c) < 6 * hl)) continue;
+    const h = mediane(r.l.map(x => x.h)), b = mediane(r.l.map(x => x.b));
+    // Seulement s'il y a du texte d'étape juste dessous (sinon la case est vide sur la fiche).
+    if ((boites || []).some(o => o.h > b && o.h < b + 6 * hl && o.g >= c - 2 * hl && o.g < c + 0.5 * largeur)) res.push({ g: c, d: c + largeur, h, b, titre: '' });
+  }
+  return res;
 }
 
 /** Points d'une étape : une puce ou une phrase finie commence un nouveau point ; sinon c'est la suite de la ligne d'avant. */
@@ -467,7 +554,7 @@ export function analyserPages(pages) {
       total = total || tempsDesBoites(p.boites);
       continue;
     }
-    const o = ordonnerEtapes(p.boites);
+    const o = etapesParBandes(p.boites, p.bandes) || etapesParBandes(p.boites, bandesDeTitres(p.boites)) || ordonnerEtapes(p.boites);
     if (!o || o.etapes.length < 2) { // « 3 » et « 4 » lus dans la photo du plat : pas une fiche d'étapes
       simples.push(...(p.lignes || []));
       if (/ingr[ée]dients/i.test((p.lignes || []).join(' '))) nom = nom || titreDesBoites(p.boites);
