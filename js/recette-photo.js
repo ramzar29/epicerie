@@ -1,6 +1,6 @@
 // Recette lue sur une photo : ranger les lignes de texte dans les cases de la fiche (nom, portions, temps, four,
 // ingrédients, étapes, notes). Pur (sans écran) : testé par outils/recette-photo-test.mjs. L'utilisateur relit toujours ensuite.
-import { lireIngredient, lireEtapesGroupees, texteNombre } from './recettes.js';
+import { lireIngredient, lireIngredients, lireEtapesGroupees, texteNombre, texteDesEtapes, memeArticle } from './recettes.js';
 import { casse } from './recherche.js';
 
 /** Minuscules sans accents (pour reconnaître les titres de section). */
@@ -156,7 +156,7 @@ export function resumeLecture(r) {
 const PUCE = /^\s*(?:[☐□■▢◻❑•·●▪◦✓✔口]\s*|(?:[\[(][oO0QDIl1|]?[\])]?|[oO0QDIl|©®]{1,2}\)?|fa\)|=»|->|→|[«»+*=.¢])\s+(?=\p{Lu}))/u;
 /** « Ya tasse », « ¥z des épices » : ½ mal lu par la lecture de secours. */
 const corrigerFractions = t => t.replace(/(^|\s)(?:Ya|Yz|¥z|¥2|Y2|%2)(?=\s)/g, '$1½').replace(/(^|\s)(?:Y4|¥4)(?=\s)/g, '$1¼')
-  .replace(/(^|\s)(?:Ya|Yz|¥z|¥2|Y2|%2|Va|Vz|V2)\s?(?=tasse|c\.|c\s|lb)/g, '$1½ '); // « Yatasse »
+  .replace(/(^|[\s(])(?:Ya|Yz|¥z|¥2|Y2|%2|Va|Vz|V2)\s?(?=tasse|c\.|c\s|lb)/g, '$1½ '); // « Yatasse »
 const lettres = t => (t.match(/\p{L}/gu) || []).length;
 /** Ligne lue utile : du texte (pas du bruit lu dans une photo de plat), ou un numéro d'étape seul. */
 const utile = t => /^\d{1,2}\s*[.)]?$/.test(t) || (lettres(t) >= 2 && lettres(t) / t.replace(/\s/g, '').length >= 0.45);
@@ -288,8 +288,52 @@ function grille(L, W, hLigne, estNote) {
   return { avant: [], etapes, notes: notes.map(b => b.t.replace(/^\*+\s*/, '')) };
 }
 
-/** Étapes -> texte de la case Préparation : « Titre : » puis « - point » (affiché comme sur la fiche). */
-export const texteEtapes = etapes => etapes.flatMap(e => [(e.titre || 'Étape ' + e.n) + ' :', ...e.points.map(p => '- ' + p)]).join('\n');
+/** Étapes -> texte de la case Préparation : « # Titre » puis « - point » (affiché comme sur la fiche). */
+export const texteEtapes = etapes => texteDesEtapes(etapes.map(e => ({ titre: e.titre || 'Étape ' + e.n, points: e.points })));
+
+/**
+ * Photo d'UNE étape (pas à pas, ou 📷 sur une carte d'étape) -> { n, titre, points }.
+ * Titre : « 1. RÔTIR LES CAROTTES », ou un numéro seul puis le titre dessous, ou une première ligne courte suivie de puces.
+ */
+export function etapeDePage(page) {
+  const o = ordonnerEtapes(page && page.boites);
+  if (o && o.etapes.length) {
+    const avecTitre = o.etapes.find(e => e.titre) || o.etapes[0];
+    return { n: o.etapes[0].n, titre: avecTitre.titre || '', points: o.etapes.flatMap(e => e.points) };
+  }
+  const L = [];
+  for (const brute of (page && page.lignes) || []) {
+    const b = corrigerFractions(String(brute || '').replace(/\s+/g, ' ').trim());
+    const puce = PUCE.test(b) || /^[-•*·]\s/.test(b);
+    const t = b.replace(PUCE, '').replace(/^[-•*·]\s*/, '').trim();
+    if (t && utile(t) && !/\bchanger\s*[|:]/i.test(t)) L.push({ t, puce }); // pastilles « Changer | Dinde hachée »
+  }
+  let n = null, titre = '';
+  const court = l => l && !l.puce && l.t.length <= 60 && !/[.;,]$/.test(l.t);
+  let m = L.length ? L[0].t.match(/^(\d{1,2})\s*[.)\-–]?\s+(\p{Lu}.{2,60})$/u) : null;
+  if (m && !/[.;,]$/.test(m[2]) && lireIngredient(L[0].t).unite === null) { n = +m[1]; titre = casse(m[2].trim()); L.shift(); }
+  else if (L.length && /^\d{1,2}\s*[.)]?$/.test(L[0].t)) {
+    n = parseInt(L.shift().t, 10);
+    if (court(L[0]) && L.length > 1) titre = casse(L.shift().t);
+  } else if (court(L[0]) && L.length > 1 && (L[1].puce || L[0].t === L[0].t.toUpperCase())) titre = casse(L.shift().t);
+  return { n, titre, points: points(L) };
+}
+
+/**
+ * Ajoute aux ingrédients écrits ceux lus sur une nouvelle photo, sauf ceux déjà là (même ingrédient, même sans la même quantité).
+ * -> { texte, ajoutes }
+ */
+export function ajouterIngredients(existant, nouveaux) {
+  const lignes = String(existant || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const deja = lireIngredients(lignes.join('\n'));
+  const cle = i => i.v === null ? i.texte : (i.nomListe || i.nom);
+  let ajoutes = 0;
+  for (const i of lireIngredients(nouveaux)) {
+    if (deja.some(d => memeArticle(cle(d), cle(i)) || simple(d.texte) === simple(i.texte))) continue;
+    lignes.push(i.texte); deja.push(i); ajoutes++;
+  }
+  return { texte: lignes.join('\n'), ajoutes };
+}
 
 // ------------------------------------------------------------------ recto des fiches de boîtes-repas (0.8.0)
 // HelloFresh : chaque ingrédient = son nom, puis dessous « 250 g | 500 g » (2 portions | 4 portions). On garde la quantité de

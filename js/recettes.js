@@ -107,21 +107,34 @@ export const lireEtapes = texte => String(texte || '').split(/\r?\n/)
   .map(l => l.trim().replace(/^(?:\d+\s*[.)-]|[-•*·])\s*/, '').trim()).filter(Boolean);
 
 /**
- * Étapes avec titre (0.7.1) : une ligne qui finit par « : » est le titre d'une étape, les lignes dessous (« - … ») sont ses points.
- * Sans aucun titre : une étape par ligne, comme avant. -> [{ titre, points: [...] }]
+ * Étapes groupées : « # Titre » (0.9.0) ou « Titre : » (0.7.1) commence une étape, les lignes dessous (« - … ») sont ses points.
+ * « # » seul = étape sans titre. Sans aucun titre : une étape par ligne, comme avant. -> [{ titre, points: [...] }]
  */
 export function lireEtapesGroupees(texte) {
   const lignes = String(texte || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const estTitre = l => /:\s*$/.test(l) && !/^[-•*·]/.test(l) && l.length <= 80;
+  const diese = l => /^#(?!#)/.test(l);
+  const estTitre = l => diese(l) || (/:\s*$/.test(l) && !/^[-•*·]/.test(l) && l.length <= 80);
   if (!lignes.some(estTitre)) return lireEtapes(texte).map(t => ({ titre: '', points: [t] }));
   const res = [];
   for (const l of lignes) {
+    if (diese(l)) { res.push({ titre: l.replace(/^#\s*(?:\d{1,2}\b\s*[.)-]?\s*)?/, '').trim(), points: [] }); continue; }
     if (estTitre(l)) { res.push({ titre: l.replace(/^(?:\d+\s*[.)-]|[ée]tape\s*\d+\s*[:.-]?)?\s*/i, '').replace(/\s*:\s*$/, '') || l.replace(/\s*:\s*$/, ''), points: [] }); continue; }
     const point = l.replace(/^[-•*·]\s*/, '');
     if (!res.length) res.push({ titre: '', points: [] });
     res[res.length - 1].points.push(point);
   }
   return res;
+}
+
+/**
+ * Étapes -> texte enregistré (0.9.0) : « # Titre » puis « - point ». Sans aucun titre et un seul point par étape :
+ * une étape par ligne (comme les recettes écrites à la main).
+ */
+export function texteDesEtapes(etapes) {
+  const l = (etapes || []).map(e => ({ titre: String(e.titre || '').replace(/\s+/g, ' ').trim(),
+    points: (e.points || []).map(p => String(p).replace(/^[-•*·]\s*/, '').trim()).filter(Boolean) })).filter(e => e.titre || e.points.length);
+  if (l.every(e => !e.titre && e.points.length === 1)) return l.map(e => e.points[0]).join('\n');
+  return l.flatMap(e => ['# ' + e.titre, ...e.points.map(p => '- ' + p)].map(x => x.trimEnd())).join('\n');
 }
 
 /** Nombre joli : 1,5 -> « 1 ½ », 0,333 -> « ⅓ », 2,25 -> « 2 ¼ », sinon 1 décimale (2 si < 1). */

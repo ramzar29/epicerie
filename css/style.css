@@ -453,3 +453,47 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* Étapes avec titre (0.7.1) */
 .titre-etape { display: block; }
 .points-etape { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+
+/* 0.9.0 : 🛒 dans une circulaire, « ← Maxi » dans la liste */
+.vers-liste { position: relative; }
+.vers-liste .pastille { position: absolute; top: -2px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  background: #fff; color: var(--accent); font-size: 11px; line-height: 18px; text-align: center; font-weight: 700; }
+.icone.retour-texte { width: auto; padding: 0 10px; font-size: 15px; white-space: nowrap; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+
+/* 0.9.0 : photo du plat */
+.logo-recette.photo { object-fit: cover; padding: 0; }
+img.en-attente { background: var(--accent-pale); }
+.photo-plat { display: block; width: 100%; padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: var(--accent-pale); margin-bottom: 10px; }
+.photo-plat img { display: block; width: 100%; max-height: 260px; min-height: 120px; object-fit: cover; }
+.photo-grand { position: fixed; inset: 0; z-index: 30; background: #000; display: grid; place-items: center; }
+.photo-grand img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.photo-grand .fermer-grand { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 8px; color: #fff; background: rgba(0, 0, 0, .45); }
+.champ-photo-plat { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.champ-photo-plat .apercu-plat { width: 96px; height: 96px; margin: 0; flex: none; }
+.apercu-plat { display: block; width: 100%; max-height: 240px; object-fit: cover; border-radius: 14px; margin: 6px 0 10px; }
+.vide-plat { display: grid; place-items: center; height: 140px; background: var(--accent-pale); font-size: 44px; }
+.champ-photo-plat .vide-plat { font-size: 34px; }
+.boutons-plat { display: flex; flex-wrap: wrap; gap: 6px; }
+.petit-bouton { min-height: 38px; padding: 6px 12px; font-size: 15px; }
+
+/* 0.9.0 : étapes numérotées, cartes d'étapes */
+.etapes.numerotees { list-style: none; padding-left: 0; gap: 12px; }
+.etape { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; }
+.num-etape { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--accent); color: var(--accent-texte); font-weight: 700; font-size: 15px; }
+.editeur-etapes { display: grid; gap: 10px; margin: 6px 0 12px; }
+.carte-etape { border: 1px solid var(--ligne); border-radius: 12px; padding: 10px; display: grid; gap: 8px; background: var(--surface); }
+.tete-carte-etape { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: center; }
+.carte-etape textarea { width: 100%; }
+.actions-etape { display: flex; flex-wrap: wrap; gap: 6px; }
+.actions-etape .petit-bouton { min-width: 42px; }
+.relire { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-top: 8px; }
+.relire .petit { margin-right: auto; }
+
+/* 0.9.0 : nouvelle recette, pas à pas, lecture */
+.choix-recette { display: grid; gap: 8px; }
+.choix-ligne { text-align: left; }
+.pas { font-weight: 700; color: var(--accent); margin: 0 0 6px; }
+.boutons-pas { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0; }
+.boutons-pas .secondaire { min-width: 56px; }
+.fond-lecture { z-index: 25; }
+.feuille .large + .large, .feuille .deux-boutons + .large { margin-top: 8px; }
