@@ -60,6 +60,49 @@ export function boitesDeBlocs(blocs) {
   return res;
 }
 
+/** Mots ML Kit (éléments) avec leur position : [{ t, g, d, h, b }]. Les lignes de ML Kit collent parfois deux colonnes ; les mots, non. */
+export function motsDeBlocs(blocs) {
+  const res = [];
+  for (const b of blocs || []) for (const l of b.lines || []) {
+    const els = (l.elements || []).filter(e => String(e.text || '').trim() && e.boundingBox);
+    const liste = els.length ? els : [l];
+    for (const e of liste) {
+      const t = String(e.text || '').trim(), r = e.boundingBox || {};
+      if (t) res.push({ t, g: Number(r.left) || 0, d: Number(r.right) || 0, h: Number(r.top) || 0, b: Number(r.bottom) || 0 });
+    }
+  }
+  return res;
+}
+
+/** Mots Tesseract avec leur position. */
+export function motsTesseract(lignes) {
+  const res = [];
+  for (const l of lignes || []) for (const m of l.words || []) {
+    const t = String(m.text || '').trim();
+    if (t && m.bbox) res.push({ t, g: m.bbox.x0, d: m.bbox.x1, h: m.bbox.y0, b: m.bbox.y1 });
+  }
+  return res;
+}
+
+/**
+ * Couleur du fond derrière chaque mot (image RGBA W × H ; mots en coordonnées X × Y) : les pixels les plus clairs de sa boîte
+ * (le texte est foncé). Sert à ignorer le texte des encadrés colorés (case orange « Personnalisable »). Pur : testable.
+ */
+export function fondsDesMots(px, W, H, mots, X, Y) {
+  const ex = W / X, ey = H / Y;
+  for (const m of mots) {
+    const x0 = Math.max(0, Math.floor(m.g * ex)), x1 = Math.min(W - 1, Math.ceil(m.d * ex));
+    const y0 = Math.max(0, Math.floor(m.h * ey)), y1 = Math.min(H - 1, Math.ceil(m.b * ey));
+    const p = [];
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = (y * W + x) * 4; p.push([px[i], px[i + 1], px[i + 2]]); }
+    if (p.length < 4) continue;
+    p.sort((a, b) => (b[0] + b[1] + b[2]) - (a[0] + a[1] + a[2]));
+    const clairs = p.slice(0, Math.max(2, Math.round(p.length * 0.3)));
+    m.fond = [0, 1, 2].map(k => Math.round(clairs.reduce((s, c) => s + c[k], 0) / clairs.length));
+  }
+  return mots;
+}
+
 async function lireMlkit(fichier, progres) {
   const { TextRecognition: tr, Filesystem: fs } = plugins();
   progres('Lecture du texte…', 40);
@@ -80,7 +123,7 @@ async function lireMlkit(fichier, progres) {
   try {
     const r = await tr.processImage({ path: uri, script: 'LATIN' });
     progres('Lecture du texte…', 90);
-    return { lignes: lignesDeBlocs(r.blocks), boites: boitesDeBlocs(r.blocks) }; // positions : pixels de la photo (redressée)
+    return { lignes: lignesDeBlocs(r.blocks), boites: boitesDeBlocs(r.blocks), mots: motsDeBlocs(r.blocks) }; // positions : pixels de la photo (redressée)
   } finally { fs.deleteFile({ path: nom, directory: 'CACHE' }).catch(() => {}); }
 }
 
@@ -154,7 +197,8 @@ async function lireTesseractA(fichier, progres, colonnes, largeur) {
     await worker.setParameters({ tessedit_pageseg_mode: colonnes ? '3' : '4', preserve_interword_spaces: '1' });
     const { data } = await worker.recognize(canvas);
     const boites = colonnes ? boitesTesseract(data.lines) : [];
-    return { lignes: String(data.text || '').split('\n'), boites, largeur: canvas.width, hauteur: canvas.height };
+    const mots = colonnes ? motsTesseract(data.lines) : [];
+    return { lignes: String(data.text || '').split('\n'), boites, mots, largeur: canvas.width, hauteur: canvas.height };
   } finally {
     canvas.width = canvas.height = 0;
     worker.terminate().catch(() => {});
@@ -344,9 +388,16 @@ async function bandesDeLaPhoto(fichier, res, progres) {
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(bm, 0, 0, W, H);
-    const bandes = trouverBandes(ctx.getImageData(0, 0, W, H).data, W, H);
+    const pixels = ctx.getImageData(0, 0, W, H).data;
+    const bandes = trouverBandes(pixels, W, H);
     c.width = c.height = 0;
     const X = res.largeur, Y = res.hauteur;
+    // Fond de chaque mot (0.11.0), seulement si les positions tombent bien dans la photo (sinon ML Kit l'a lue tournée).
+    const tout = [...(res.mots || []), ...(res.boites || [])];
+    if (tout.length && Math.max(...tout.map(m => m.d)) <= X * 1.05 && Math.max(...tout.map(m => m.b)) <= Y * 1.05) {
+      fondsDesMots(pixels, W, H, res.mots || [], X, Y);
+      fondsDesMots(pixels, W, H, res.boites || [], X, Y);
+    }
     const liste = bandes.map(b => ({ g: b.g * X, d: b.d * X, h: b.h * Y, b: b.b * Y, couleur: b.couleur, titre: '' }));
     // Texte déjà lu dans la bande.
     for (const b of liste) {

@@ -514,3 +514,10 @@ img.en-attente { background: var(--accent-pale); }
 .bandeau-maj .texte-maj { flex: 1; font-weight: 600; }
 .bandeau-maj .bouton-maj { background: #3e2b00; color: #ffd54f; padding: 6px 14px; border-radius: 999px; text-decoration: none; font-weight: 700; }
 .bandeau-maj .fermer-maj { background: none; border: 0; color: #3e2b00; font-size: 18px; padding: 4px 6px; min-width: 0; }
+
+/* 0.11.0 : « Lu mais pas utilisé » et 📤 */
+.restes-lus { margin: 4px 0 8px; }
+.restes-lus .petit { margin: 0 0 6px; }
+.puces-restes { display: flex; flex-wrap: wrap; gap: 6px; }
+.puce-reste { border: 1px dashed var(--accent, #2e7d32); background: transparent; color: var(--accent, #2e7d32); border-radius: 999px; padding: 6px 12px; font-size: 15px; min-width: 0; }
+.lien-diagnostic { display: block; margin: 8px 0; background: none; border: 0; padding: 4px 0; color: var(--texte-doux, #666); font-size: 14px; text-decoration: underline; min-width: 0; }

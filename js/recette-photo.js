@@ -8,7 +8,7 @@ const simple = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0
 
 // Titres de section, seuls sur leur ligne (« Ingrédients », « Préparation : », « Étapes »).
 const SECTIONS = [
-  ['ingredients', /^(ingredients?|ce qu'il (vous )?faut|il vous faut|liste d'epicerie|ingredients pour .*)$/],
+  ['ingredients', /^(in[gc]r[eé]dients?|ce qu'il (vous )?faut|il vous faut|liste d'epicerie|ingredients pour .*)$/],
   ['preparation', /^(preparation|methode|etapes?|instructions?|directions?|marche a suivre|mode de preparation|realisation|deroulement)$/],
   ['etapesCuisson', /^(cuisson|cuire|mode de cuisson)$/],
   ['notes', /^(notes?|astuces?|conseils?|variantes?|trucs?|le truc du chef|suggestions?|conservation|a savoir)$/],
@@ -23,8 +23,8 @@ const MOTS_PORTION = /^(portions?|personnes?|parts?|services?|pers\.?)$/i;
 
 /** Nettoie une ligne lue : espaces, puces, cases à cocher. */
 function nettoyer(l) {
-  return String(l || '').replace(/[\u2022•●▪◦·]\s*/g, '').replace(/^[\s☐□■▢\-*]+/, '').replace(/\s+/g, ' ')
-    .replace(/(\d)\s*m[!}|1iI](?=\s|$)/g, '$1 ml').trim(); // « 30m! », « 160mi » : ml mal lu
+  return String(l || '').replace(/[\u2022•●▪◦·]\s*/g, '').replace(/^[\s☐□■▢\-*+~=»«]+(?=[\s\d½¼¾⅓⅔\p{L}])/u, '').replace(/\s+/g, ' ')
+    .replace(/(\d)\s*(?:m[!}|1iIt)]|rnl|m)(?=\s|$)/g, '$1 ml').trim(); // « 30m! », « 160mi », « 30mt », « 15m » : ml mal lu
 }
 
 // « (Double pour 4 portions) », « doubler pour 4 portions » : quantités écrites pour la moitié (0.8.0).
@@ -33,7 +33,7 @@ const RE_DOUBLE = /doubl\w*\s+(?:les quantit\w+\s+)?pour\s+(\d+)\s+(?:portions?|
 const RE_TEMPS_SEUL = new RegExp('^(?:(?:temps(?: total)?(?: de (?:cuisson|pr[ée]paration))?|total|pr[êe]t en)\\s*:?\\s*)?' + TEMPS + '$', 'i');
 const RE_TITRE_TEMPS = /^(?:temps(?: total)?(?: de (?:cuisson|pr[ée]paration))?|temps total|pr[êe]t en)\s*:?$/i;
 // Marques et logos des boîtes-repas (pas dans le nom de la recette).
-const MARQUES = /\b(?:hello\s*fresh|hello|fresh|march[ée]|[gdc]oo?d\s?food|chefs?\s*plate|cook\s*it|r[ée]cette du jour)\b/gi;
+const MARQUES = /(?<![\p{L}])(?:hello\s*fresh|hello|fresh|march[ée]|[gdc]oo?d\s?food|chefs?\s*plate|cook\s*it|r[ée]cette du jour)(?![\p{L}])/giu;
 const sansMarque = t => String(t || '').replace(MARQUES, ' ').replace(/^[^\p{L}\d]+/u, '').replace(/\s+/g, ' ').trim();
 
 /** Ligne qui commence comme une étape numérotée (« 1. », « 2) », « Étape 3 : »). */
@@ -567,6 +567,150 @@ export function ingredientsBarres(boites) {
   return res.length >= 3 ? res : null;
 }
 
+// ------------------------------------------------------------------ 0.11.0 : grille d'ingrédients lue mot par mot
+
+const ecartC = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+const chromaC = c => Math.max(...c) - Math.min(...c);
+const corrigerQte = t => corrigerFractions(t.replace(/(^|\s)[Vv]\s*(?=tasses?\b)/g, '$1½ ').replace(/(\d)\s*c\s*,\s*(?=[àa]\s)/g, '$1 c. '));
+
+/** Mots d'une page : ceux lus (ML Kit, Tesseract) ou, à défaut, les lignes coupées en mots (position au prorata des lettres). */
+export function motsDePage(p) {
+  if (p.mots && p.mots.length) return p.mots.map(m => ({ ...m, t: String(m.t || '').trim() })).filter(m => m.t);
+  const res = [];
+  for (const b of p.boites || []) {
+    const t = String(b.t || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const w = (b.d - b.g) / t.length;
+    let i = 0;
+    for (const mot of t.split(' ')) {
+      res.push({ t: mot, g: b.g + i * w, d: b.g + (i + mot.length) * w, h: b.h, b: b.b, fond: b.fond });
+      i += mot.length + 1;
+    }
+  }
+  return res;
+}
+
+/** Mots -> lignes : même hauteur, et pas plus loin que ecartMax l'un de l'autre. -> [{ t, g, d, h, b, mots }] */
+function lignesDeMots(mots, ecartMax) {
+  const L = [];
+  for (const m of [...mots].sort((x, y) => (x.h + x.b) - (y.h + y.b))) {
+    const hm = m.b - m.h;
+    let mieux = null, dist = Infinity;
+    for (const l of L) {
+      const recouvre = Math.min(l.b, m.b) - Math.max(l.h, m.h);
+      if (recouvre < 0.5 * Math.min(hm, l.hm)) continue;
+      const dx = Math.max(0, m.g - l.d, l.g - m.d);
+      if (dx <= ecartMax && dx < dist) { mieux = l; dist = dx; }
+    }
+    if (mieux) {
+      mieux.mots.push(m); mieux.g = Math.min(mieux.g, m.g); mieux.d = Math.max(mieux.d, m.d);
+      mieux.h = Math.min(mieux.h, m.h); mieux.b = Math.max(mieux.b, m.b);
+    } else L.push({ g: m.g, d: m.d, h: m.h, b: m.b, hm, mots: [m] });
+  }
+  for (const l of L) { l.mots.sort((x, y) => x.g - y.g); l.t = corrigerQte(l.mots.map(m => m.t).join(' ').replace(/\s+/g, ' ').trim()); }
+  return L.sort((x, y) => x.h - y.h || x.g - y.g);
+}
+
+/** Texte d'une ligne qui ressemble à un nom d'ingrédient (pas du bruit lu dans les images : « TTT », « eee », « vom, »). */
+const ressembleNom = t => {
+  const mots = t.split(' ').filter(m => lettres(m) >= 2);
+  if (lettres(t) < 4 || !mots.length) return false;
+  if (lettres(t) / t.replace(/\s/g, '').length < 0.6) return false;
+  if (!mots.some(m => lettres(m) >= 4 && /[aeiouyéèêàâîôû]/i.test(m) && /[^aeiouyéèêàâîôû\W\d]/i.test(m))) return false;
+  return !/^[\p{Lu}\s]+$/u.test(t) || lettres(t) >= 8; // tout en majuscules et court : bruit
+};
+
+/**
+ * Recto en grille d'images (HelloFresh) : « image / nom / 250 g | 500 g ».
+ * 1. Les quantités « x | y » donnent les colonnes de la grille. 2. Chaque mot va à la colonne la plus proche (deux colonnes ne se
+ * collent plus). 3. Chaque quantité = un ingrédient ; son nom = la ligne juste au-dessus, dans sa colonne.
+ * Texte sur fond coloré (case orange « personnalisable ») et rangée de la case orange ignorés.
+ * -> { lignes: ['250 g Bœuf haché', …], restes: ['Cheddar blanc, râpé', …] } ou null si ce n'est pas une grille.
+ */
+export function ingredientsGrille(page) {
+  let M = motsDePage(page);
+  if (M.length < 6) return null;
+  const hM = mediane(M.map(m => m.b - m.h)) || 10;
+  M = M.filter(m => m.b - m.h >= 0.5 * hM && /[\p{L}\d½¼¾⅓⅔|¦]/u.test(m.t));
+  const L0 = lignesDeMots(M, 1.5 * hM); // avant d'enlever les fonds colorés (pour trouver la rangée de la case orange)
+  // Fond coloré : loin de la couleur de la page et plus coloré qu'elle.
+  const fonds = M.filter(m => m.fond).map(m => m.fond);
+  if (fonds.length >= 10) {
+    const page = [0, 1, 2].map(k => mediane(fonds.map(f => f[k])));
+    M = M.filter(m => !m.fond || !(ecartC(m.fond, page) > 35 && chromaC(m.fond) >= chromaC(page) + 22));
+  }
+  // 1. Quantités (lignes de mots proches) -> colonnes.
+  const L1 = lignesDeMots(M, 1.5 * hM);
+  const Q1 = L1.filter(l => lireQ(l.t) && l.d - l.g < 12 * hM);
+  if (Q1.length < 3) return null;
+  const xs = Q1.map(l => (l.g + l.d) / 2).sort((a, b) => a - b);
+  const groupes = [];
+  for (const x of xs) { const g = groupes[groupes.length - 1]; if (g && x - g[g.length - 1] <= 3 * hM) g.push(x); else groupes.push([x]); }
+  const grand = Math.max(...groupes.map(g => g.length));
+  const cols = groupes.filter(g => g.length >= 2 && g.length >= 0.2 * grand).map(g => mediane(g));
+  if (!cols.length) return null;
+  const pas = cols.length > 1 ? Math.min(...cols.slice(1).map((c, i) => c - cols[i])) : 10 * hM;
+  const colDe = x => { let k = -1, d = Infinity; cols.forEach((c, i) => { if (Math.abs(x - c) < d) { d = Math.abs(x - c); k = i; } }); return d <= 0.6 * pas ? k : -1; };
+  const surColonne = l => { const x = (l.g + l.d) / 2; return Math.min(...cols.map(c => Math.abs(x - c))) <= 0.3 * pas; };
+  // Zone de la grille : de un peu au-dessus de la 1re quantité jusqu'à « Essentiels » / « Quantités d'ingrédients ».
+  const Qok = Q1.filter(surColonne);
+  const haut = Math.min(...Qok.map(l => l.h)) - 4 * hM;
+  const fin = L1.filter(l => /essentiels|quantites?\s*d.?\s*ingr|a avoir a la maison/.test(simple(l.t)) && l.h > haut).map(l => l.h);
+  const bas = fin.length ? Math.min(...fin) : Math.max(...Qok.map(l => l.b)) + 2 * hM;
+  // Rangées de la case orange : une quantité entre deux colonnes, un nom avec ®, ou sous le mot « personnalisable ».
+  const exclues = [];
+  for (const l of Q1) if (!surColonne(l) && l.d - l.g < 0.6 * pas && l.h > haut && l.h < bas) exclues.push(l.h); // étroite : pas deux cases collées
+  for (const l of L1) if (/[®™]/.test(l.t) && l.h > haut && l.h < bas) exclues.push(l.b + 1.5 * hM);
+  const perso = L0.find(l => /personnalisable/i.test(l.t));
+  if (perso) { const sous = L0.filter(l => lireQ(l.t) && l.h > perso.h).map(l => l.h).sort((a, b) => a - b)[0]; if (sous !== undefined) exclues.push(sous); }
+  const exclue = y => exclues.some(e => Math.abs(y - e) < 2 * hM);
+  // 2. Chaque mot dans sa colonne, puis les lignes de chaque colonne.
+  const parCol = cols.map(() => []);
+  for (const m of M) {
+    if (m.h < haut || m.h >= bas) continue;
+    const k = colDe(/^[|¦]+$/.test(m.t) ? m.g - hM : (m.g + m.d) / 2); // « | » seul : va avec la quantité à sa gauche
+    if (k >= 0) parCol[k].push(m);
+  }
+  const res = [], restes = [];
+  parCol.forEach((mots, k) => {
+    const L = lignesDeMots(mots, Infinity);
+    const utilisees = new Set();
+    const ancres = L.filter(l => lireQ(l.t) && surColonne(l));
+    for (const a of ancres) {
+      if (utilisees.has(a)) continue;
+      utilisees.add(a);
+      if (exclue(a.h)) { L.filter(l => l.b <= a.h + 0.5 * hM && a.h - l.b < 4 * hM).forEach(l => utilisees.add(l)); continue; }
+      const q = lireQ(a.t);
+      // « 1 c. à soupe | » puis « 2 c. à soupe » dessous.
+      if (!q.droite) {
+        const s = L.find(l => !utilisees.has(l) && l.h > a.h && l.h - a.b < 1.2 * hM && aUnNombre(l.t) && !lireQ(l.t)?.droite);
+        if (s) { utilisees.add(s); q.droite = s.t; }
+      }
+      // Nom : la ligne juste au-dessus (et celle d'avant si le nom tient sur deux lignes).
+      const dessus = L.filter(l => !utilisees.has(l) && l.b <= a.h + 0.5 * hM && a.h - l.b < 2 * hM && !lireQ(l.t) && lettres(l.t) >= 3)
+        .sort((x, y) => y.b - x.b);
+      if (!dessus.length) continue;
+      const noms = [dessus[0]];
+      const avant = L.filter(l => !utilisees.has(l) && l !== dessus[0] && l.b <= dessus[0].h + 0.3 * hM && dessus[0].h - l.b < 0.6 * hM && ressembleNom(l.t))
+        .sort((x, y) => y.b - x.b)[0];
+      if (avant) noms.unshift(avant);
+      noms.forEach(l => utilisees.add(l));
+      const nom = noms.map(l => l.t).join(' ').replace(/[|¦]+\s*$/, '').trim();
+      const qte = quantiteDeux(q.gauche, q.droite || '');
+      res.push({ y: a.h, k, t: (qte ? qte + ' ' : '') + nom });
+    }
+    for (const l of L) {
+      if (utilisees.has(l) || lireQ(l.t) || !ressembleNom(l.t) || exclue(l.h) || /^[\d½¼¾⅓⅔]/.test(l.t) || /[®™|¦]/.test(l.t)) continue;
+      if (/^(?:tasses?|soupe|th[ée]|c\.? à (?:soupe|th[ée]))$/i.test(l.t) || /personnalisable|essentiels|quantit[ée]s/i.test(l.t)) continue;
+      restes.push({ y: l.h, k, t: l.t.replace(/[|¦]+\s*$/, '').trim() });
+    }
+  });
+  if (res.length < 3) return null;
+  const ordre = (x, y) => (Math.abs(x.y - y.y) < 2 * hM ? 0 : x.y - y.y) || x.k - y.k;
+  res.sort(ordre); restes.sort(ordre);
+  return { lignes: res.map(r => r.t), restes: restes.map(r => r.t) };
+}
+
 /** Nom de la recette : le plus gros texte en haut de la page (sans la marque), sa suite dessous et le sous-titre « avec … ». */
 export function titreDesBoites(boites) {
   const L = propre(boites).map(b => ({ ...b, t: sansMarque(b.t) })).filter(b => lettres(b.t) >= 4 && /\p{L}{3}/u.test(b.t));
@@ -585,8 +729,10 @@ export function titreDesBoites(boites) {
     parts.push(nxt); cur = nxt;
     if (avec) break;
   }
-  return parts.map(b => b.t === b.t.toUpperCase() ? casse(b.t).toLowerCase().replace(/^./, c => c.toUpperCase()) : b.t)
-    .map((t, i) => i ? t.charAt(0).toLowerCase() + t.slice(1) : t).join(' ').replace(/[.:]$/, '');
+  const titre = parts.map(b => b.t === b.t.toUpperCase() ? casse(b.t).toLowerCase().replace(/^./, c => c.toUpperCase()) : b.t)
+    .map((t, i) => i ? t.charAt(0).toLowerCase() + t.slice(1) : t).join(' ').replace(/[.:]$/, '')
+    .replace(/\s+\p{Ll}{1,2}$/u, ''); // « … teriyaki eu » : bruit au bout
+  return lettres(titre) >= 10 ? titre : ''; // « mere ee » lu dans une photo sans titre : pas un nom
 }
 
 /** Temps seul dans une case (« 30 minutes », « 20 MINUTES » sous « TEMPS DE CUISSON ») -> texte, ou ''. */
@@ -603,12 +749,16 @@ function tempsDesBoites(boites) {
  * par étapes ; un recto « nom / 250 g | 500 g » donne les ingrédients pour 2 portions ; les autres sont lues ligne par ligne.
  */
 export function analyserPages(pages) {
-  const simples = [], etapes = [], barres = [];
+  const simples = [], etapes = [], barres = [], restes = [];
   let nom = '', total = '';
   for (const p of pages || []) {
-    const ing = ingredientsBarres(p.boites);
+    // Grille lue mot par mot ; sans les mots (anciennes lectures), la meilleure des deux façons.
+    let gr = ingredientsGrille(p);
+    if (!(p.mots && p.mots.length)) { const v = ingredientsBarres(p.boites); if (v && (!gr || v.length > gr.lignes.length)) gr = { lignes: v, restes: [] }; }
+    const ing = gr ? gr.lignes : ingredientsBarres(p.boites);
     if (ing) {
       barres.push(...ing);
+      if (gr) restes.push(...gr.restes);
       nom = nom || titreDesBoites(p.boites);
       total = total || tempsDesBoites(p.boites);
       continue;
@@ -616,7 +766,7 @@ export function analyserPages(pages) {
     const o = etapesParBandes(p.boites, p.bandes) || etapesParBandes(p.boites, bandesDeTitres(p.boites)) || ordonnerEtapes(p.boites);
     if (!o || o.etapes.length < 2) { // « 3 » et « 4 » lus dans la photo du plat : pas une fiche d'étapes
       simples.push(...(p.lignes || []));
-      if (/ingr[ée]dients/i.test((p.lignes || []).join(' '))) nom = nom || titreDesBoites(p.boites);
+      if (/in[gc]r[ée]dients/i.test((p.lignes || []).join(' '))) nom = nom || titreDesBoites(p.boites);
       continue;
     }
     simples.push(...o.avant);
@@ -638,5 +788,8 @@ export function analyserPages(pages) {
   // Un seul temps sur la fiche : c'est le temps total (les fiches donnent rarement préparation et cuisson séparément).
   if (!res.total && !!res.prep !== !!res.cuisson) { res.total = res.prep || res.cuisson; res.prep = res.cuisson = ''; }
   res.notes = '';
+  // Textes lus mais pas placés (grille) : proposés à la vérification, sauf ceux déjà dans la liste.
+  const deja = lireIngredients(res.ingredients || '');
+  res.restes = [...new Set(restes)].filter(t => !deja.some(i => memeArticle(i.nom, t)));
   return res;
 }

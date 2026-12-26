@@ -8,7 +8,7 @@ import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js'
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.10.1';
+const VERSION_APP = 'Ma Popote · v0.11.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -46,6 +46,7 @@ let magasinSaisie = '';    // épicerie choisie pour l'ajout ('' = n'importe laq
 let installation = null;   // événement beforeinstallprompt (bouton Installer l'app)
 let invitationRecue = null; // lien d'invitation ouvert dans Chrome sur Android : { inv, code } -> écran « Rejoindre »
 let apkNouveau = null;     // nouvel APK publié : { version }
+let derniereLecture = null; // dernière lecture d'une photo de recette (0.11.0) : { quand, pages }, pour « 📤 Envoyer la lecture »
 let apkCache = false;      // bandeau jaune fermé (✕) : revient à la prochaine ouverture de l'app
 let apkInstalle = '';      // version de l'APK installé ('' hors de l'APK)
 
@@ -1205,6 +1206,7 @@ function ecranModifierRecette() {
         h('button', { class: 'secondaire petit-bouton', 'aria-label': 'Relire les ingrédients depuis une image', onclick: () => choisirImage(false, f => relireIngredients(b, f), { plusieurs: true }) }, '🖼️')),
       champ('ingredients', 'Ingrédients (un par ligne)', { lignes: 8, max: 20000, apres: majApercu,
         exemple: '1 lb bœuf haché\n1 oignon, haché\n2 boîtes (398 ml) maïs en crème\n½ tasse lait' }),
+      restesLus(b),
       h('p', { class: 'petit' }, 'Écris la quantité au début de la ligne : « 2 tasses de farine », « 1 ½ c. à soupe huile ». Une ligne sans nombre (« Sel et poivre ») ne change pas avec les portions.'),
       apercu,
       editeurEtapes(b, 'preparation', 'Étapes de préparation'),
@@ -1245,7 +1247,7 @@ async function enregistrerRecette() {
   const b = brouillon;
   if (!String(b.nom || '').trim()) { toast('Écris le nom de la recette.'); document.getElementById('rec-nom')?.focus(); return; }
   // Les étoiles ne passent pas par « Modifier » (l'autre téléphone a pu les changer entre-temps).
-  const { etoiles, choixAutre, dePhoto, photoNouvelle, photoEnlevee, photo: _photo, _cartes, ...recette } = b;
+  const { etoiles, choixAutre, dePhoto, photoNouvelle, photoEnlevee, photo: _photo, _cartes, restes: _restes, ...recette } = b;
   const rep = await action('enregistrerRecette', { recette: b.id ? recette : { ...recette, etoiles: etoiles || 0 }, par: config.moi }, rep => {
     donnees.recettes = [...(donnees.recettes || []).filter(r => r.id !== rep.recette.id), rep.recette];
   });
@@ -1376,7 +1378,8 @@ function ecranPhotoRecette() {
           brouillon = { ...nouvelleRecette(), ...a, categorie: categorieFiltre === '-' ? '' : categorieFiltre, dePhoto: true };
           photoRecette = null; fenetre = 'recette'; afficher();
         } }, 'Ouvrir la recette')),
-      p.lignes.length ? h('p', { class: 'petit' }, 'Il manque une page ? « Autre photo » ajoute la suite.') : null);
+      p.lignes.length ? h('p', { class: 'petit' }, 'Il manque une page ? « Autre photo » ajoute la suite.') : null,
+      p.lignes.length ? h('button', { class: 'lien-diagnostic', onclick: envoyerDiagnostic }, '📤 Envoyer la lecture pour vérification') : null);
   }
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
@@ -1407,7 +1410,7 @@ async function lirePhotoRecette(fichiers) {
       const r = await lireImage(liste[rang], progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return; // annulé
       p.lignes.push(...r.lignes); p.moteur = r.moteur;
-      if (r.lignes.some(l => l.trim())) p.pages.push({ lignes: r.lignes, boites: r.boites || [], bandes: r.bandes || [] });
+      if (r.lignes.some(l => l.trim())) { p.pages.push(pageLue(r)); derniereLecture = { quand: new Date().toISOString(), pages: p.pages }; }
       if (r.lignes.length) p.nbPhotos++;
     }
     p.etape = 'resultat';
@@ -1567,10 +1570,35 @@ async function relireEtape(b, cle, c, fichiers) {
 async function relireIngredients(b, fichiers) {
   const pages = await lirePages(fichiers);
   if (!pages || brouillon !== b) return;
-  const r = ajouterIngredients(b.ingredients, analyserPages(pages).ingredients);
-  if (!r.ajoutes) { toast('Aucun ingrédient manquant trouvé sur cette photo.', 4000); return; }
-  b.ingredients = r.texte;
+  const a = analyserPages(pages);
+  const r = ajouterIngredients(b.ingredients, a.ingredients);
+  const avant = (b.restes || []).length;
+  b.restes = [...new Set([...(b.restes || []), ...(a.restes || [])])];
+  if (r.ajoutes) b.ingredients = r.texte;
+  nettoyerRestes(b);
+  if (!r.ajoutes && b.restes.length === avant) { toast('Aucun ingrédient manquant trouvé sur cette photo.', 4000); return; }
   afficher();
+}
+
+/** Restes déjà dans la liste (écrits à la main ou ajoutés) : plus proposés. */
+function nettoyerRestes(b) {
+  const deja = lireIngredients(b.ingredients || '');
+  b.restes = (b.restes || []).filter(t => !deja.some(i => memeArticle(i.nom, t)));
+}
+
+/** « Lu mais pas utilisé » : textes lus sur la photo que l'app n'a pas placés ; un toucher l'ajoute aux ingrédients. */
+function restesLus(b) {
+  nettoyerRestes(b);
+  const outils = derniereLecture ? h('button', { class: 'lien-diagnostic', onclick: envoyerDiagnostic }, '📤 Envoyer la lecture pour vérification') : null;
+  if (!b.restes.length) return outils;
+  return h('div', { class: 'restes-lus' },
+    h('p', { class: 'petit' }, 'Lu mais pas utilisé (touche pour ajouter) :'),
+    h('div', { class: 'puces-restes' }, ...b.restes.map(t => h('button', { class: 'puce-reste', onclick: () => {
+      b.ingredients = [String(b.ingredients || '').replace(/\s+$/, ''), t].filter(Boolean).join('\n');
+      b.restes = b.restes.filter(x => x !== t);
+      afficher();
+    } }, '＋ ' + t))),
+    outils);
 }
 
 // ------------------------------------------------------------------ Lecture d'une ou plusieurs photos (par-dessus la fenêtre)
@@ -1595,7 +1623,7 @@ async function lirePages(fichiers) {
     for (rang = 0; rang < liste.length; rang++) {
       const r = await lireImage(liste[rang], progres, m => { if (actif() && moi.moteur !== m) { moi.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return null;
-      if (r.lignes.some(l => l.trim())) pages.push({ lignes: r.lignes, boites: r.boites || [], bandes: r.bandes || [] });
+      if (r.lignes.some(l => l.trim())) pages.push(pageLue(r));
     }
   } catch (e) {
     console.warn('lecture', e);
@@ -1606,7 +1634,21 @@ async function lirePages(fichiers) {
   lecture = null;
   afficher();
   if (!pages.length) { toast('Aucun texte lisible sur cette image. Essaie une photo plus nette, bien éclairée.', 5000); return null; }
+  derniereLecture = { quand: new Date().toISOString(), pages };
   return pages;
+}
+
+/** Ce qu'on garde d'une lecture : texte, lignes et mots avec leur position (et la couleur du fond), moteur. */
+const pageLue = r => ({ lignes: r.lignes, boites: r.boites || [], mots: r.mots || [], bandes: r.bandes || [], largeur: r.largeur || 0, hauteur: r.hauteur || 0, moteur: r.moteur || '' });
+
+/** 📤 : la dernière lecture (texte et positions, pas la photo) dans l'onglet « Diagnostic » de la feuille, pour vérifier la lecture. */
+async function envoyerDiagnostic() {
+  if (!derniereLecture) return;
+  const rond = o => ({ ...o, g: Math.round(o.g), d: Math.round(o.d), h: Math.round(o.h), b: Math.round(o.b) });
+  const pages = derniereLecture.pages.map(p => ({ ...p, boites: p.boites.map(rond), mots: p.mots.map(rond), bandes: p.bandes.map(rond) }));
+  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages });
+  const ok = await action('diagnostic', { donnees: texte, par: config.moi });
+  if (ok) toast('Lecture envoyée. Tu peux le dire à Claude.', 4000);
 }
 
 function ecranLecture() {
