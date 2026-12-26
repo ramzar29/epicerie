@@ -266,8 +266,17 @@ export function etapesParBandes(boites, bandes) {
       if (x.etoile && x.h > basPage - 3 * hLigne) return false;              // « ** Cuire jusqu'à… » en bas de page
       return true;
     }).sort((x, y) => x.h - y.h || x.g - y.g);
-    return { z, n, titre: casse(titre.replace(/^\W+/, '')), points: points(lignes) };
+    return { z, n, brut: String(z.titre || ''), titre: casse(titre.replace(/^\W+/, '')), points: points(lignes) };
   });
+  // Encadrés « Changer | Dinde hachée » sous une étape : leur bande répète le titre de l'étape (« 2 Former les boulettes »,
+  // la barre « | » n'est pas toujours lue), ou leur texte commence par « Changer ». Pas des étapes (leurs zones ont déjà
+  // servi à arrêter celle de la vraie étape).
+  const cleT = e => simple(e.titre).replace(/[^a-z]/g, '');
+  for (let i = etapes.length - 1; i >= 0; i--) {
+    const e = etapes[i];
+    const variante = /^\s*\d{1,2}\s*[|¦│]?\s+\p{L}/u.test(e.brut) && etapes.some(o => o !== e && cleT(o) && cleT(o) === cleT(e));
+    if (variante || /^\W*changer\b/i.test(e.points[0] || '')) etapes.splice(i, 1);
+  }
   // Ordre : par numéro s'ils sont tous lus (et différents), sinon rangée par rangée, de gauche à droite.
   const nums = etapes.map(e => e.n);
   if (nums.every(x => x !== null) && new Set(nums).size === nums.length) etapes.sort((x, y) => x.n - y.n);
@@ -722,13 +731,13 @@ export function ingredientsGrille(page) {
         .sort((x, y) => y.b - x.b)[0];
       if (avant) noms.unshift(avant);
       noms.forEach(l => utilisees.add(l));
-      const nom = noms.map(l => l.t).join(' ').replace(/[|¦]+\s*$/, '').replace(/\bBeuf\b/g, 'Bœuf').trim(); // « Beuf » : œ mal lu
+      const nom = noms.map(l => l.t).join(' ').replace(/[|¦]+\s*$/, '').replace(/\bBc?euf\b/g, 'Bœuf').trim(); // « Beuf », « Bceuf » : œ mal lu
       const qte = quantiteDeux(q.gauche, q.droite || '');
       res.push({ y: a.h, k, t: (qte ? qte + ' ' : '') + nom });
     }
     for (const l of L) {
       if (utilisees.has(l) || lireQG(l.t) || !ressembleNom(l.t) || exclue(l.h) || /^[\d½¼¾⅓⅔]/.test(l.t) || /[®™|¦]/.test(l.t)) continue;
-      if (/^(?:tasses?|soupe|th[ée]|c\.? à (?:soupe|th[ée]))$/i.test(l.t) || /personnalisable|essentiels|quantit[ée]s/i.test(l.t)) continue;
+      if (/(?:^|\s)(?:tasses?|soupe|th[ée]|c\.? ?à ?(?:soupe|th[ée]))$/i.test(l.t) || /personnalisable|essentiels|quantit[ée]s/i.test(l.t)) continue;
       restes.push({ y: l.h, k, t: l.t.replace(/[|¦]+\s*$/, '').trim() });
     }
   });
@@ -775,8 +784,32 @@ function tempsDesBoites(boites) {
  * Plusieurs photos [{ lignes, boites }] -> fiche de recette. Une photo en colonnes avec des titres d'étape numérotés est rangée
  * par étapes ; un recto « nom / 250 g | 500 g » donne les ingrédients pour 2 portions ; les autres sont lues ligne par ligne.
  */
+/** Même ingrédient sur deux photos : même nom, ou l'un coupé au bord de la photo (« Cheddar b » / « Cheddar blanc, râpé »). */
+const cleIng = l => simple(lireIngredient(l).nom).replace(/[^a-z]/g, '');
+function memeIng(a, b) {
+  const x = cleIng(a), y = cleIng(b);
+  if (!x || !y) return false;
+  if (x === y || memeArticle(lireIngredient(a).nom, lireIngredient(b).nom)) return true;
+  const [c, l] = x.length < y.length ? [x, y] : [y, x];
+  return c.length >= 4 && l.startsWith(c);
+}
+
+/**
+ * Listes d'ingrédients de plusieurs photos (recto pris deux fois, ou en morceaux) -> une seule liste : la plus complète d'abord,
+ * puis seulement ce qui manque des autres (jamais en double ; le nom de la liste la plus complète est gardé).
+ */
+export function fusionnerListes(listes) {
+  const tri = [...listes].sort((a, b) => b.length - a.length);
+  const res = [];
+  tri.forEach((liste, k) => {
+    const avant = res.length;
+    for (const l of liste) if (!res.slice(0, avant).some(r => memeIng(r, l)) || !k) res.push(l);
+  });
+  return res;
+}
+
 export function analyserPages(pages) {
-  const simples = [], etapes = [], barres = [], restes = [];
+  const simples = [], etapes = [], grilles = [], restes = [];
   let nom = '', total = '';
   for (const p of pages || []) {
     // Grille lue mot par mot ; sans les mots (anciennes lectures), la meilleure des deux façons.
@@ -784,7 +817,7 @@ export function analyserPages(pages) {
     if (!(p.mots && p.mots.length)) { const v = ingredientsBarres(p.boites); if (v && (!gr || v.length > gr.lignes.length)) gr = { lignes: v, restes: [] }; }
     const ing = gr ? gr.lignes : ingredientsBarres(p.boites);
     if (ing) {
-      barres.push(...ing);
+      grilles.push(ing);
       if (gr) restes.push(...gr.restes);
       nom = nom || titreDesBoites(p.boites);
       total = total || tempsDesBoites(p.boites);
@@ -800,7 +833,8 @@ export function analyserPages(pages) {
     etapes.push(...o.etapes);
   }
   const res = analyserRecette(simples);
-  if (nom) res.nom = nom;
+  if (nom) res.nom = nom.replace(/\b([Bb])c?euf\b/g, '$1œuf'); // « beuf », « bceuf » : œ mal lu
+  const barres = fusionnerListes(grilles);
   if (barres.length) {
     res.ingredients = [...barres, res.ingredients].filter(Boolean).join('\n');
     if (!res.portions) res.portions = '2';
@@ -817,6 +851,7 @@ export function analyserPages(pages) {
   res.notes = '';
   // Textes lus mais pas placés (grille) : proposés à la vérification, sauf ceux déjà dans la liste.
   const deja = lireIngredients(res.ingredients || '');
-  res.restes = [...new Set(restes)].filter(t => !deja.some(i => memeArticle(i.nom, t)));
+  // Pas un ingrédient déjà là, ni un bout de nom coupé au bord d'une photo (« Méla » de « Mélange printanier »).
+  res.restes = [...new Set(restes)].filter(t => !deja.some(i => memeArticle(i.nom, t) || memeIng(i.nom, t)));
   return res;
 }

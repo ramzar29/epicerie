@@ -8,7 +8,7 @@ import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js'
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.11.1';
+const VERSION_APP = 'Ma Popote · v0.11.2';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
