@@ -573,6 +573,33 @@ const ecartC = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), 
 const chromaC = c => Math.max(...c) - Math.min(...c);
 const corrigerQte = t => corrigerFractions(t.replace(/(^|\s)[Vv]\s*(?=tasses?\b)/g, '$1½ ').replace(/(\d)\s*c\s*,\s*(?=[àa]\s)/g, '$1 c. '));
 
+// Quantités sans la barre « | » : ML Kit ne la lit presque jamais (« 250 g 500 g », « 56g 113 g », « 1 c. à soupe » puis
+// « 2 c. à soupe » dessous, « htasse1 tasse » pour « ½ tasse | 1 tasse »).
+const NB_Q = '(?:\\d+(?:[.,]\\d+)?(?:\\s*[½¼¾⅓⅔])?|[½¼¾⅓⅔])';
+const UNITE_Q = '(?:kg|g|ml|lb|oz|c\\.\\s?à\\s(?:soupe|th[ée]|caf[ée])|tasses?|pinc[ée]es?|gousses?|tranches?|unit[ée]s?)';
+const UNE_Q = NB_Q + '\\s*' + UNITE_Q;
+const RE_DEUX_Q = new RegExp('^(' + UNE_Q + ')\\s*[|¦]?\\s*(' + UNE_Q + ')$', 'i');
+const RE_UNE_Q = new RegExp('^(' + UNE_Q + ')\\s*[|¦]?$', 'i');
+const normSansBarre = t => corrigerQte(String(t || '').trim())
+  .replace(/(^|\s)h\s?(?=tasse|c\.)/g, '$1½ ')                 // « htasse » = « ½ tasse »
+  .replace(/(\d)[oO](?=[\dg\s]|$)/g, '$10').replace(/(\d)[oO](?=[\dg\s]|$)/g, '$10') // « 1O00 g »
+  .replace(/c\s*[.,]?\s*[àa]\s*(soupe|th[ée]|caf[ée])/gi, (m, u) => 'c. à ' + u.toLowerCase())
+  .replace(/(\d)\s*(c\.)/g, '$1 $2').replace(/(\d)\s*(kg|g|ml|lb|oz)\b/gi, '$1 $2')
+  .replace(/([a-zé])(\d)/gi, '$1 $2').replace(/\s+/g, ' ').trim();
+/** Quantité de grille, avec ou sans barre -> { gauche, droite } ou null. */
+function lireQG(t) {
+  const q = lireQ(t);
+  if (q) return q;
+  const n = normSansBarre(t);
+  let m = n.match(RE_DEUX_Q);
+  if (m) return { gauche: m[1], droite: m[2] };
+  m = n.match(RE_UNE_Q);
+  if (m) return { gauche: m[1], droite: '' };
+  m = n.match(/^(\d)\s*(\d)$/); // « 2 4 », « 24 » : 2 | 4
+  if (m && +m[2] === 2 * +m[1]) return { gauche: m[1], droite: m[2] };
+  return null;
+}
+
 /** Mots d'une page : ceux lus (ML Kit, Tesseract) ou, à défaut, les lignes coupées en mots (position au prorata des lettres). */
 export function motsDePage(p) {
   if (p.mots && p.mots.length) return p.mots.map(m => ({ ...m, t: String(m.t || '').trim() })).filter(m => m.t);
@@ -641,7 +668,7 @@ export function ingredientsGrille(page) {
   }
   // 1. Quantités (lignes de mots proches) -> colonnes.
   const L1 = lignesDeMots(M, 1.5 * hM);
-  const Q1 = L1.filter(l => lireQ(l.t) && l.d - l.g < 12 * hM);
+  const Q1 = L1.filter(l => lireQG(l.t) && l.d - l.g < 12 * hM);
   if (Q1.length < 3) return null;
   const xs = Q1.map(l => (l.g + l.d) / 2).sort((a, b) => a - b);
   const groupes = [];
@@ -662,7 +689,7 @@ export function ingredientsGrille(page) {
   for (const l of Q1) if (!surColonne(l) && l.d - l.g < 0.6 * pas && l.h > haut && l.h < bas) exclues.push(l.h); // étroite : pas deux cases collées
   for (const l of L1) if (/[®™]/.test(l.t) && l.h > haut && l.h < bas) exclues.push(l.b + 1.5 * hM);
   const perso = L0.find(l => /personnalisable/i.test(l.t));
-  if (perso) { const sous = L0.filter(l => lireQ(l.t) && l.h > perso.h).map(l => l.h).sort((a, b) => a - b)[0]; if (sous !== undefined) exclues.push(sous); }
+  if (perso) { const sous = L0.filter(l => lireQG(l.t) && l.h > perso.h).map(l => l.h).sort((a, b) => a - b)[0]; if (sous !== undefined) exclues.push(sous); }
   const exclue = y => exclues.some(e => Math.abs(y - e) < 2 * hM);
   // 2. Chaque mot dans sa colonne, puis les lignes de chaque colonne.
   const parCol = cols.map(() => []);
@@ -675,19 +702,19 @@ export function ingredientsGrille(page) {
   parCol.forEach((mots, k) => {
     const L = lignesDeMots(mots, Infinity);
     const utilisees = new Set();
-    const ancres = L.filter(l => lireQ(l.t) && surColonne(l));
+    const ancres = L.filter(l => lireQG(l.t) && surColonne(l));
     for (const a of ancres) {
       if (utilisees.has(a)) continue;
       utilisees.add(a);
       if (exclue(a.h)) { L.filter(l => l.b <= a.h + 0.5 * hM && a.h - l.b < 4 * hM).forEach(l => utilisees.add(l)); continue; }
-      const q = lireQ(a.t);
+      const q = lireQG(a.t);
       // « 1 c. à soupe | » puis « 2 c. à soupe » dessous.
       if (!q.droite) {
-        const s = L.find(l => !utilisees.has(l) && l.h > a.h && l.h - a.b < 1.2 * hM && aUnNombre(l.t) && !lireQ(l.t)?.droite);
+        const s = L.find(l => !utilisees.has(l) && l.h > a.h && l.h - a.b < 1.2 * hM && aUnNombre(l.t) && !lireQG(l.t)?.droite);
         if (s) { utilisees.add(s); q.droite = s.t; }
       }
       // Nom : la ligne juste au-dessus (et celle d'avant si le nom tient sur deux lignes).
-      const dessus = L.filter(l => !utilisees.has(l) && l.b <= a.h + 0.5 * hM && a.h - l.b < 2 * hM && !lireQ(l.t) && lettres(l.t) >= 3)
+      const dessus = L.filter(l => !utilisees.has(l) && l.b <= a.h + 0.5 * hM && a.h - l.b < 2 * hM && !lireQG(l.t) && lettres(l.t) >= 3)
         .sort((x, y) => y.b - x.b);
       if (!dessus.length) continue;
       const noms = [dessus[0]];
@@ -695,12 +722,12 @@ export function ingredientsGrille(page) {
         .sort((x, y) => y.b - x.b)[0];
       if (avant) noms.unshift(avant);
       noms.forEach(l => utilisees.add(l));
-      const nom = noms.map(l => l.t).join(' ').replace(/[|¦]+\s*$/, '').trim();
+      const nom = noms.map(l => l.t).join(' ').replace(/[|¦]+\s*$/, '').replace(/\bBeuf\b/g, 'Bœuf').trim(); // « Beuf » : œ mal lu
       const qte = quantiteDeux(q.gauche, q.droite || '');
       res.push({ y: a.h, k, t: (qte ? qte + ' ' : '') + nom });
     }
     for (const l of L) {
-      if (utilisees.has(l) || lireQ(l.t) || !ressembleNom(l.t) || exclue(l.h) || /^[\d½¼¾⅓⅔]/.test(l.t) || /[®™|¦]/.test(l.t)) continue;
+      if (utilisees.has(l) || lireQG(l.t) || !ressembleNom(l.t) || exclue(l.h) || /^[\d½¼¾⅓⅔]/.test(l.t) || /[®™|¦]/.test(l.t)) continue;
       if (/^(?:tasses?|soupe|th[ée]|c\.? à (?:soupe|th[ée]))$/i.test(l.t) || /personnalisable|essentiels|quantit[ée]s/i.test(l.t)) continue;
       restes.push({ y: l.h, k, t: l.t.replace(/[|¦]+\s*$/, '').trim() });
     }
