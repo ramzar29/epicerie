@@ -53,7 +53,7 @@ button { cursor: pointer; }
 .chargement { text-align: center; color: var(--doux); margin-top: 40vh; }
 
 .entete {
-  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px;
+  position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
   padding: calc(10px + env(safe-area-inset-top)) 12px 10px 16px;
   background: var(--accent); color: var(--accent-texte);
 }
@@ -507,3 +507,10 @@ img.en-attente { background: var(--accent-pale); }
 .cadre-recadrage polygon { fill: rgba(255,255,255,.12); stroke: #fff; stroke-width: .6; vector-effect: non-scaling-stroke; }
 .coin-recadrage { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(255,255,255,.85); border: 3px solid var(--accent, #2e7d32); touch-action: none; cursor: grab; }
 .boutons-recadrage { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* 0.10.1 : bandeau jaune de mise à jour, sous la barre du haut, dans tous les onglets */
+.bandeau-maj { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 8px -12px -10px -16px; padding: 8px 12px 8px 16px;
+  background: #ffd54f; color: #3e2b00; font-size: 15px; }
+.bandeau-maj .texte-maj { flex: 1; font-weight: 600; }
+.bandeau-maj .bouton-maj { background: #3e2b00; color: #ffd54f; padding: 6px 14px; border-radius: 999px; text-decoration: none; font-weight: 700; }
+.bandeau-maj .fermer-maj { background: none; border: 0; color: #3e2b00; font-size: 18px; padding: 4px 6px; min-width: 0; }

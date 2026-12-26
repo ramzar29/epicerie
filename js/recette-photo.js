@@ -435,7 +435,8 @@ export function normQte(t) {
   return corrigerFractions(String(t || '').trim())
     .replace(/(^|\s)[sS](?=\d)/g, '$15').replace(/(\d)[oO](?=[\dg])/g, '$10')
     .replace(/(\d)\s*m[l!}|1iI](?=\s|$)/g, '$1 ml')
-    .replace(/c\s*\.?\s*[àaèé]?\s*\.?\s*(soupe|soups|th[ée]|caf[ée])/gi, (m, u) => 'c. à ' + u.toLowerCase().replace('soups', 'soupe'))
+    .replace(/(^|\s)[Vv]\s*(?=tasse)/g, '$1½ ')
+    .replace(/c\s*[.,]?\s*[àaèé]?\s*[.,]?\s*(soupe|soups|th[ée]|caf[ée])/gi, (m, u) => 'c. à ' + u.toLowerCase().replace('soups', 'soupe'))
     .replace(/(\d)\s*(g|kg|ml|lb|oz)\b/gi, '$1 $2').replace(/(\d)(c\.)/g, '$1 $2')
     .replace(/^[^\d½¼¾⅓⅔]+(?=[\d½¼¾⅓⅔])/, '') // « Z2c. à soupe » -> « 2 c. à soupe »
     .replace(/\s+/g, ' ').trim();
@@ -463,24 +464,70 @@ function couper(nom, x) {
 }
 
 /** Ingrédients d'un recto « nom / 250 g | 500 g » -> lignes « 250 g Bœuf haché », ou null si ce n'est pas ce genre de page. */
-export function ingredientsBarres(boites) {
-  const L = propre(boites);
-  const hL = mediane(L.map(b => b.b - b.h)) || 10;
-  const Q = [];
-  for (const b of L) {
-    let m = b.t.match(/^(.*?)\s*[|¦]\s*(.*)$/);
-    if (!m) { const f = b.t.match(/^(\d+)\s*\/\s*(\d+)$/); if (f && +f[2] === 2 * +f[1]) m = [b.t, f[1], f[2]]; } // « 2/4 »
-    if (!m || m[1].length > 22 || !(aUnNombre(m[1]) || /c\.?\s*[àa]/.test(m[1])) || (m[2] && !aUnNombre(m[2]))) continue;
-    Q.push({ b, gauche: m[1], droite: m[2] });
+function lireQ(t) {
+  let m = t.match(/^(.*?)\s*[|¦]\s*(.*)$/);
+  if (!m) { const f = t.match(/^(\d+)\s*[\/1lI]\s*(\d+)$/); if (f && +f[2] === 2 * +f[1]) m = [t, f[1], f[2]]; } // « 2/4 », « 214 » (2 | 4 mal lu)
+  if (!m || m[1].length > 22 || !(aUnNombre(m[1]) || /c\.?\s*[àa]/.test(m[1])) || (m[2] && !aUnNombre(m[2]))) return null;
+  return { gauche: m[1], droite: m[2] };
+}
+
+/**
+ * Grille à 2 colonnes : une ligne lue à cheval sur les deux (« Purée d'ail Chapelure panko », « 1 c. à soupe | 3 c. à soupe | »)
+ * est coupée en deux là où passe l'espace entre les colonnes. -> { L, col: [x1, x2], milieu, larg } ou null.
+ */
+function colonnesGrille(L) {
+  const Qs = L.filter(b => lireQ(b.t));
+  if (Qs.length < 3) return null;
+  const xs = Qs.map(b => (b.g + b.d) / 2);
+  let c = [Math.min(...xs), Math.max(...xs)];
+  for (let k = 0; k < 8; k++) {
+    const A = xs.filter(x => Math.abs(x - c[0]) <= Math.abs(x - c[1])), B = xs.filter(x => Math.abs(x - c[0]) > Math.abs(x - c[1]));
+    if (!A.length || !B.length) return null;
+    c = [mediane(A), mediane(B)];
   }
+  const larg = c[1] - c[0], milieu = (c[0] + c[1]) / 2;
+  if (larg <= 0) return null;
+  const res = [];
+  for (const b of L) {
+    if (!(b.g < milieu - 0.2 * larg && b.d > milieu + 0.2 * larg && b.d - b.g > 0.75 * larg)) { res.push(b); continue; }
+    const t = b.t, frac = (milieu - b.g) / ((b.d - b.g) || 1);
+    const enQte = aUnNombre(t[0] || '') || /^[½¼¾⅓⅔]/.test(t);
+    const re = enQte ? /\s(?=[\d½¼¾⅓⅔])/g : /\s(?=\p{Lu})/gu;
+    let coupes = [...t.matchAll(re)].map(m => m.index);
+    if (enQte) { const apresBarre = coupes.filter(i => /[|¦]/.test(t.slice(0, i))); if (apresBarre.length) coupes = apresBarre; } // « 1 c. à soupe | 3 c. … »
+    if (!coupes.length) coupes = [...t.matchAll(/\s/g)].map(m => m.index);
+    if (!coupes.length) { res.push(b); continue; }
+    const i = coupes.sort((x, y) => Math.abs(x - frac * t.length) - Math.abs(y - frac * t.length))[0];
+    const a = t.slice(0, i).trim(), z = t.slice(i).trim();
+    if (a) res.push({ ...b, t: a, d: milieu });
+    if (z) res.push({ ...b, t: z, g: milieu });
+  }
+  return { L: res, col: c, milieu, larg };
+}
+
+export function ingredientsBarres(boites) {
+  // « Vtasse » = « ½ tasse » mal lu ; « 4 c, à soupe ».
+  let L = propre(boites).map(b => ({ ...b, t: b.t.replace(/(^|\s)[Vv]\s*(?=tasses?\b)/g, '$1½ ').replace(/(\d)\s*c\s*,\s*(?=[àa]\s)/g, '$1 c. ') }));
+  const hL = mediane(L.map(b => b.b - b.h)) || 10;
+  const grilleCols = colonnesGrille(L);
+  if (grilleCols) L = grilleCols.L;
+  const Q = [];
+  for (const b of L) { const q = lireQ(b.t); if (q) Q.push({ b, ...q }); }
   if (Q.length < 3) return null;
+  // Case « Protéine personnalisable » sans son titre (coupé par la photo) : sa rangée a une quantité entre les deux colonnes.
+  const horsGrille = new Set();
+  if (grilleCols) for (const q of Q) {
+    const x = (q.b.g + q.b.d) / 2;
+    if (Math.min(...grilleCols.col.map(c => Math.abs(x - c))) > 0.3 * grilleCols.larg)
+      for (const o of Q) if (Math.abs(o.b.h - q.b.h) < 1.5 * hL) horsGrille.add(o);
+  }
   const estQ = new Set(Q.map(q => q.b));
   // Pas la case « Protéine personnalisable » (sa rangée de quantités), ni la légende « Quantités d'ingrédients » en bas.
   const bas = L.filter(b => /essentiels|quantites?\s*d.?\s*ingr/.test(simple(b.t))).map(b => b.h);
   const basZone = bas.length ? Math.min(...bas) : Infinity;
   const perso = L.find(b => /personnalisable/i.test(b.t));
   const rangeePerso = perso ? Q.filter(q => q.b.h > perso.h).map(q => q.b.h).sort((a, b) => a - b)[0] : undefined;
-  const garder = Q.filter(q => q.b.h < basZone && !(rangeePerso !== undefined && Math.abs(q.b.h - rangeePerso) < 1.5 * hL))
+  const garder = Q.filter(q => !horsGrille.has(q) && q.b.h < basZone && !(rangeePerso !== undefined && Math.abs(q.b.h - rangeePerso) < 1.5 * hL))
     .sort((x, y) => (Math.abs(x.b.h - y.b.h) < 1.5 * hL ? 0 : x.b.h - y.b.h) || x.b.g - y.b.g); // rangée par rangée, de gauche à droite
   // « 1 c. à soupe | » puis « 2 c. à soupe » sur la ligne dessous.
   const suites = new Set();
@@ -492,9 +539,21 @@ export function ingredientsBarres(boites) {
     q.nom = L.filter(b => !estQ.has(b) && !suites.has(b) && b.b <= q.b.h + 0.6 * hL && q.b.h - b.b < 3 * hL && chevauche(b, q.b) && lettres(b.t) >= 3)
       .sort((x, y) => y.h - x.h)[0];
   }
+  // Case « Protéine personnalisable » (titre coupé) : noms avec ® (« Impossible® »), ou rangée qui répète un ingrédient plus bas
+  // (« Bœuf haché 500 g | 1000 g » au-dessus de « Bœuf haché 250 g | 500 g »).
+  const cle = t => simple(t).replace(/[^a-z]/g, '');
+  const rangee = q => garder.filter(o => Math.abs(o.b.h - q.b.h) < 1.5 * hL);
+  const nomsAuDessus = q => L.filter(b => b.b <= q.b.h + 0.6 * hL && q.b.h - b.b < 3 * hL && !estQ.has(b));
+  const perso2 = new Set();
+  for (const q of garder) {
+    const r = rangee(q);
+    const marque = r.some(o => nomsAuDessus(o).some(b => /[®™]/.test(b.t)));
+    const double = r.some(o => o.nom && garder.some(x => x.nom && x.b.h > o.b.h + 1.5 * hL && cle(x.nom.t) && cle(x.nom.t) === cle(o.nom.t)));
+    if (marque || double) r.forEach(o => perso2.add(o));
+  }
   const res = [];
   for (const q of garder) {
-    if (!q.nom) continue;
+    if (!q.nom || perso2.has(q)) continue;
     let nom = q.nom.t;
     const autres = garder.filter(o => o.nom === q.nom).sort((x, y) => x.b.g - y.b.g);
     if (autres.length === 2) {

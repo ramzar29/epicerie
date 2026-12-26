@@ -8,7 +8,7 @@ import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js'
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.10.0';
+const VERSION_APP = 'Ma Popote · v0.10.1';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -46,6 +46,7 @@ let magasinSaisie = '';    // épicerie choisie pour l'ajout ('' = n'importe laq
 let installation = null;   // événement beforeinstallprompt (bouton Installer l'app)
 let invitationRecue = null; // lien d'invitation ouvert dans Chrome sur Android : { inv, code } -> écran « Rejoindre »
 let apkNouveau = null;     // nouvel APK publié : { version }
+let apkCache = false;      // bandeau jaune fermé (✕) : revient à la prochaine ouverture de l'app
 let apkInstalle = '';      // version de l'APK installé ('' hors de l'APK)
 
 // ------------------------------------------------------------------ outils
@@ -254,7 +255,17 @@ function entete(titre, retour, { texteRetour = '', extra = null } = {}) {
     h('h1', {}, titre),
     extra,
     h('button', { class: 'icone' + (chargement ? ' tourne' : ''), 'aria-label': 'Actualiser', onclick: charger }, '↻'),
-    h('button', { class: 'icone', 'aria-label': 'Réglages', onclick: () => { fenetre = 'reglages'; afficher(); } }, '⚙'));
+    h('button', { class: 'icone', 'aria-label': 'Réglages', onclick: () => { fenetre = 'reglages'; afficher(); } }, '⚙'),
+    bandeauMiseAJour());
+}
+
+/** Bandeau jaune sous la barre du haut, dans tous les onglets, quand un APK plus récent est publié (0.10.1). */
+function bandeauMiseAJour() {
+  if (!apkNouveau || apkCache) return null;
+  return h('div', { class: 'bandeau-maj', role: 'status' },
+    h('span', { class: 'texte-maj' }, '⬆️ Nouvelle version de l\'app (' + apkNouveau.version + ')'),
+    h('a', { class: 'bouton-maj', href: LIEN_APK }, 'Installer'),
+    h('button', { class: 'fermer-maj', 'aria-label': 'Cacher jusqu\'à la prochaine ouverture', onclick: () => { apkCache = true; afficher(); } }, '✕'));
 }
 
 function navigation() {
@@ -380,7 +391,6 @@ function ecranListe() {
     retourCirculaire ? entete('Liste d\'épicerie', revenirCirculaire, { texteRetour: retourCirculaire.magasin }) : entete('Liste d\'épicerie'),
     h('main', { class: 'principal-contenu' },
       bandeauOccupe(),
-      apkNouveau ? h('a', { class: 'alerte douce bandeau-apk', href: LIEN_APK }, '⬆️ Nouvelle version de l\'app (' + apkNouveau.version + ') : touche ici pour l\'installer') : null,
       h('form', { class: 'ajout', onsubmit: e => { e.preventDefault(); ajouterTexte(); } },
         champ,
         h('div', { class: 'ajout-boutons' }, choix,
