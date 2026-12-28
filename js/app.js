@@ -8,7 +8,7 @@ import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js'
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.11.2';
+const VERSION_APP = 'Ma Popote · v0.11.3';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1094,7 +1094,7 @@ function ecranRecettes() {
         trouvees.has(r.id) ? h('span', { class: 'petit contient' }, 'contient : ' + trouvees.get(r.id).slice(0, 3).map(i => i.texte).join(' · ')) : null),
       h('span', { class: 'fleche' }, '›')))
       : [h('p', { class: 'vide' }, !toutes.length
-        ? 'Aucune recette pour l\'instant. Touche « Nouvelle recette » pour écrire la première : ingrédients, préparation et cuisson.'
+        ? 'Aucune recette pour l\'instant. Touche « Nouvelle recette » pour écrire la première : ingrédients et instructions.'
         : m.length ? 'Aucune recette avec « ' + rechercheRecette + ' »' + (categorieFiltre ? ' dans cette catégorie.' : '.') : 'Aucune recette dans cette catégorie.')]));
   };
   majResultats();
@@ -1117,7 +1117,7 @@ function ecranRecettes() {
 
 function ouvrirRecette(id) { recetteId = id; portionsVues = null; window.scrollTo(0, 0); afficher(); }
 
-/** Une recette : portions (− / +, seulement à l'écran), ingrédients ajustés, préparation, cuisson, notes. */
+/** Une recette : portions (− / +, seulement à l'écran), ingrédients ajustés, four, instructions, notes. */
 function ecranRecette() {
   const r = recetteOuverte();
   const retour = () => { recetteId = null; portionsVues = null; afficher(); };
@@ -1126,7 +1126,8 @@ function ecranRecette() {
   const facteur = base ? vues / base : 1;
   const changer = d => { portionsVues = Math.max(1, Math.round((vues + d) * 100) / 100); afficher(); };
   const ingredients = lireIngredients(r.ingredients);
-  const prep = lireEtapesGroupees(r.preparation), cuisson = lireEtapesGroupees(r.etapesCuisson);
+  // Anciennes « étapes de cuisson » : ajoutées à la fin des instructions (0.11.3).
+  const prep = lireEtapesGroupees([r.preparation, r.etapesCuisson].filter(Boolean).join('\n'));
   // Étape avec titre : titre en gras, puis ses points ; sinon une phrase.
   const etape = (e, i) => h('li', { class: 'etape' }, h('span', { class: 'num-etape', 'aria-hidden': 'true' }, String(i + 1)),
     h('div', {}, e.titre ? h('strong', { class: 'titre-etape' }, e.titre) : null,
@@ -1150,19 +1151,16 @@ function ecranRecette() {
         facteur !== 1 ? h('button', { class: 'lien', onclick: () => { portionsVues = null; afficher(); } }, 'Revenir à ' + textePortions(r.portions)) : null)
         : r.portions ? h('p', { class: 'petit' }, textePortions(r.portions)) : null,
       facteur !== 1 ? h('p', { class: 'alerte douce' }, 'Quantités ajustées pour ' + texteNombre(vues) + ' portions. La recette garde ses ' + texteNombre(base) + ' portions d\'origine.') : null,
-      tempsTotal(r) || r.prep || r.cuisson || r.four
-        ? h('p', { class: 'petit' }, [tempsTotal(r) ? '⏱️ ' + tempsTotal(r) + (r.total ? '' : ' en tout') : '', r.prep ? 'Préparation ' + r.prep : '', r.cuisson ? 'Cuisson ' + r.cuisson : '', r.four ? '🌡️ Four ' + r.four : ''].filter(Boolean).join(' · ')) : null,
+      tempsTotal(r) ? h('p', { class: 'petit' }, '⏱️ ' + tempsTotal(r)) : null,
       h('h2', { class: 'titre-recette' }, 'Ingrédients'),
       ingredients.length ? h('div', { class: 'ingredients' }, ingredients.map(i => h('div', { class: 'ingredient' + (facteur !== 1 && i.v !== null ? ' ajuste' : '') },
         h('span', { class: 'qte' }, quantitePour(i, facteur)),
         h('span', {}, i.v === null ? i.texte : i.nom))))
         : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
       ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,
-      prep.length ? [h('h2', { class: 'titre-recette' }, 'Préparation', r.prep ? h('span', { class: 'petit' }, ' · ' + r.prep) : null),
+      r.four ? h('p', { class: 'four-recette' }, h('span', { class: 'puce-four' }, '🔥 ' + r.four)) : null,
+      prep.length ? [h('h2', { class: 'titre-recette' }, 'Instructions'),
         h('ol', { class: 'etapes numerotees' }, prep.map(etape))] : null,
-      cuisson.length || r.cuisson || r.four ? [h('h2', { class: 'titre-recette' }, 'Cuisson', r.cuisson ? h('span', { class: 'petit' }, ' · ' + r.cuisson) : null,
-        r.four ? h('span', { class: 'puce-four' }, '🔥 ' + r.four) : null),
-        cuisson.length ? h('ol', { class: 'etapes numerotees' }, cuisson.map(etape)) : null] : null,
       r.notes ? [h('h2', { class: 'titre-recette' }, 'Notes'), h('p', { class: 'notes-recette' }, r.notes)] : null,
       h('button', { class: 'secondaire large', onclick: () => { brouillon = { ...r }; fenetre = 'recette'; afficher(); } }, '✎ Modifier la recette'),
       h('p', { class: 'pied' }, 'Ajoutée par ' + (r.ajoutePar || '?') + (r.modifieLe ? ' · modifiée' + (r.modifiePar ? ' par ' + r.modifiePar : '') + ' le ' + jourCourt(r.modifieLe) : ''))));
@@ -1170,10 +1168,10 @@ function ecranRecette() {
 
 /** Fenêtre « Nouvelle recette » / « Modifier la recette ». Les textes sont gardés exactement comme écrits. */
 function ecranModifierRecette() {
-  const b = brouillon;
+  const b = Object.assign(brouillon, simplifierRecette(brouillon));
   const fermer = () => { if (aChange() && !confirm('Quitter sans enregistrer ?')) return; brouillon = null; fenetre = null; afficher(); };
-  const origine = b.id ? (donnees.recettes || []).find(r => r.id === b.id) || nouvelleRecette() : nouvelleRecette();
-  const norm = (k, v) => k === 'preparation' || k === 'etapesCuisson' ? texteDesEtapes(lireEtapesGroupees(v)) : String(v || '');
+  const origine = simplifierRecette(b.id ? (donnees.recettes || []).find(r => r.id === b.id) || nouvelleRecette() : nouvelleRecette());
+  const norm = (k, v) => k === 'preparation' ? texteDesEtapes(lireEtapesGroupees(v)) : String(v || '');
   const aChange = () => !!(b.photoNouvelle || b.photoEnlevee) || Object.keys(nouvelleRecette()).some(k => norm(k, b[k]) !== norm(k, origine[k]));
   const champ = (cle, etiquette, attrs = {}) => h('label', { class: 'etiquette-champ' }, etiquette,
     h(attrs.lignes ? 'textarea' : 'input', { id: 'rec-' + cle, type: attrs.lignes ? null : 'text', rows: attrs.lignes || null, value: b[cle] || '',
@@ -1197,10 +1195,7 @@ function ecranModifierRecette() {
       champCategorie(b),
       h('div', { class: 'champs-temps' },
         champ('portions', 'Portions', { exemple: 'ex. 6', max: 20 }),
-        champ('total', 'Temps total', { exemple: 'ex. 30 min', max: 40 }),
-        champ('prep', 'Préparation', { exemple: 'ex. 20 min', max: 40 }),
-        champ('cuisson', 'Cuisson', { exemple: 'ex. 35 min', max: 40 }),
-        champ('four', 'Four', { exemple: 'ex. 375 °F', max: 40 })),
+        champ('total', 'Temps total', { exemple: 'ex. 30 min', max: 40 })),
       h('div', { class: 'relire' }, h('span', { class: 'petit' }, 'Il en manque ?'),
         h('button', { class: 'secondaire petit-bouton', onclick: () => prendrePhoto(f => relireIngredients(b, f), { plusieurs: true }) }, '📷 Relire les ingrédients'),
         h('button', { class: 'secondaire petit-bouton', 'aria-label': 'Relire les ingrédients depuis une image', onclick: () => choisirImage(false, f => relireIngredients(b, f), { plusieurs: true }) }, '🖼️')),
@@ -1209,13 +1204,24 @@ function ecranModifierRecette() {
       restesLus(b),
       h('p', { class: 'petit' }, 'Écris la quantité au début de la ligne : « 2 tasses de farine », « 1 ½ c. à soupe huile ». Une ligne sans nombre (« Sel et poivre ») ne change pas avec les portions.'),
       apercu,
-      editeurEtapes(b, 'preparation', 'Étapes de préparation'),
-      editeurEtapes(b, 'etapesCuisson', 'Étapes de cuisson'),
+      h('div', { class: 'champs-temps' }, champ('four', '🔥 Four', { exemple: 'ex. 375 °F', max: 40 })),
+      editeurEtapes(b, 'preparation', 'Instructions'),
       champ('notes', 'Notes', { lignes: 3, max: 10000, exemple: 'ex. Se congèle bien.' }),
       h('div', { class: 'actions' },
         h('button', { class: 'principal large', onclick: enregistrerRecette }, 'Enregistrer'),
         b.id ? h('button', { class: 'danger', onclick: supprimerRecette }, 'Supprimer') : null,
         h('button', { class: 'secondaire' + (b.id ? '' : ' large'), onclick: fermer }, 'Annuler'))));
+}
+
+/**
+ * Recette d'avant 0.11.3 : étapes de cuisson ajoutées à la fin des instructions ;
+ * préparation + cuisson additionnées dans le temps total s'il est vide (ces deux temps ne sont plus affichés).
+ */
+function simplifierRecette(r) {
+  const s = { ...r };
+  if (s.etapesCuisson) { s.preparation = [s.preparation, s.etapesCuisson].filter(Boolean).join('\n'); s.etapesCuisson = ''; }
+  if (!s.total) { const t = tempsTotal(s); if (t) { s.total = t; s.prep = s.cuisson = ''; } }
+  return s;
 }
 
 /** Catégorie : une de la liste, ou « Nouvelle catégorie… » (champ texte). */

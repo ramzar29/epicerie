@@ -418,6 +418,8 @@ input[type=search] {
 .recette > .secondaire.large { margin-top: 22px; }
 .etapes { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .notes-recette { white-space: pre-line; margin: 0; }
+.four-recette { margin: 16px 0 0; }
+.four-recette .puce-four { margin-left: 0; font-size: 15px; padding: 4px 10px; }
 .puce-four { margin-left: 8px; font-size: 13px; background: var(--orange-pale); color: var(--orange); border-radius: 8px; padding: 2px 8px; }
 textarea {
   width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--ligne); border-radius: 12px;

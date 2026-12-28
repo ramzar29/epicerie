@@ -1,6 +1,6 @@
 // Recette lue sur une photo : ranger les lignes de texte dans les cases de la fiche (nom, portions, temps, four,
 // ingrédients, étapes, notes). Pur (sans écran) : testé par outils/recette-photo-test.mjs. L'utilisateur relit toujours ensuite.
-import { lireIngredient, lireIngredients, lireEtapesGroupees, texteNombre, texteDesEtapes, memeArticle } from './recettes.js';
+import { lireIngredient, lireIngredients, lireEtapesGroupees, texteNombre, texteDesEtapes, memeArticle, tempsTotal } from './recettes.js';
 import { casse } from './recherche.js';
 
 /** Minuscules sans accents (pour reconnaître les titres de section). */
@@ -10,7 +10,7 @@ const simple = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0
 const SECTIONS = [
   ['ingredients', /^(in[gc]r[eé]dients?|ce qu'il (vous )?faut|il vous faut|liste d'epicerie|ingredients pour .*)$/],
   ['preparation', /^(preparation|methode|etapes?|instructions?|directions?|marche a suivre|mode de preparation|realisation|deroulement)$/],
-  ['etapesCuisson', /^(cuisson|cuire|mode de cuisson)$/],
+  ['preparation', /^(cuisson|cuire|mode de cuisson)$/], // plus de section Cuisson à part (0.11.3) : tout va dans les instructions
   ['notes', /^(notes?|astuces?|conseils?|variantes?|trucs?|le truc du chef|suggestions?|conservation|a savoir)$/],
 ];
 const TEMPS = '(\\d+(?:[.,]\\d+)?\\s*(?:h(?:eures?)?|hr?s?\\.?|min(?:utes?)?\\.?)(?:\\s*\\d+\\s*(?:min(?:utes?)?)?)?(?:\\s*(?:a|à|-)\\s*\\d+\\s*(?:h|min)\\w*)?)';
@@ -848,6 +848,8 @@ export function analyserPages(pages) {
   if (!res.total) res.total = total;
   // Un seul temps sur la fiche : c'est le temps total (les fiches donnent rarement préparation et cuisson séparément).
   if (!res.total && !!res.prep !== !!res.cuisson) { res.total = res.prep || res.cuisson; res.prep = res.cuisson = ''; }
+  // Préparation et cuisson toutes deux écrites : leur somme devient le temps total (seul temps affiché, 0.11.3).
+  if (!res.total) { const t = tempsTotal(res); if (t) { res.total = t; res.prep = res.cuisson = ''; } }
   res.notes = '';
   // Textes lus mais pas placés (grille) : proposés à la vérification, sauf ceux déjà dans la liste.
   const deja = lireIngredients(res.ingredients || '');
