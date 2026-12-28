@@ -418,6 +418,14 @@ input[type=search] {
 .recette > .secondaire.large { margin-top: 22px; }
 .etapes { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .notes-recette { white-space: pre-line; margin: 0; }
+.semaine { background: var(--accent-pale); border-radius: 14px; padding: 10px 10px 2px; margin: 0 0 14px; }
+.semaine h2 { margin: 2px 4px 8px; font-size: 17px; color: var(--accent); }
+.semaine h2 .nb { font-size: 13px; color: var(--doux); font-weight: 600; }
+.carte-semaine { margin-bottom: 8px; padding-right: 10px; }
+.ouvrir-semaine { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; }
+.bouton-fait { flex: none; min-height: 40px; padding: 6px 12px; font-size: 15px; border-radius: 10px; border: 1px solid var(--accent); background: var(--surface); color: var(--accent); font-weight: 700; }
+.bouton-semaine { margin-top: 8px; }
+.dans-semaine { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--accent-pale); color: var(--accent); font-weight: 700; }
 .puce-four { font-size: 0.92em; font-weight: 600; white-space: nowrap; background: var(--orange-pale); color: var(--orange); border-radius: 8px; padding: 1px 7px; }
 textarea {
   width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--ligne); border-radius: 12px;

@@ -8,7 +8,7 @@ import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js'
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.11.4';
+const VERSION_APP = 'Ma Popote · v0.12.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -280,7 +280,7 @@ function navigation() {
   return h('nav', { class: 'onglets' },
     bouton('liste', '🛒', 'Liste d\'épicerie', aFaire || null),
     bouton('circulaires', '📰', 'Circulaires', venir ? 'nouv.' : null),
-    bouton('recettes', '🍲', 'Recettes', null));
+    bouton('recettes', '🍲', 'Recettes', repasSemaine().length || null));
 }
 
 function bandeauOccupe() {
@@ -1102,9 +1102,18 @@ function ecranRecettes() {
     onclick: () => { categorieFiltre = valeur; afficher(); } }, texte);
   const choixTri = (valeur, texte) => h('button', { class: 'puce' + (tri === valeur ? ' active' : ''), 'aria-pressed': String(tri === valeur),
     onclick: () => { localStorage.setItem('epicerie.triRecettes', valeur); afficher(); } }, texte);
+  const semaine = repasSemaine();
   return h('div', {},
     entete('Recettes'),
     h('main', { class: 'principal-contenu' },
+      semaine.length ? h('section', { class: 'semaine', 'aria-label': 'Repas de la semaine' },
+        h('h2', {}, '📅 Repas de la semaine ', h('span', { class: 'nb' }, '(' + semaine.length + ')')),
+        semaine.map(r => h('div', { class: 'carte carte-circulaire carte-semaine' },
+          h('button', { class: 'ouvrir-semaine', onclick: () => ouvrirRecette(r.id) },
+            r.photo ? imagePhoto(r.photo, 'v', { class: 'logo-recette photo', alt: '' }) : h('span', { class: 'logo-recette', 'aria-hidden': 'true' }, '🍲'),
+            h('span', { class: 'carte-texte' }, h('span', { class: 'nom-recette' }, h('span', { class: 'nom-article' }, r.nom)),
+              resumeRecette(r) ? h('span', { class: 'petit' }, resumeRecette(r)) : null)),
+          h('button', { class: 'bouton-fait', 'aria-label': 'Fait : enlever ' + r.nom + ' de la semaine', onclick: () => mettreSemaine(r, false) }, '✓ Fait')))) : null,
       h('button', { class: 'principal large', onclick: () => { fenetre = 'nouvelle-recette'; afficher(); } }, '＋ Nouvelle recette'),
       toutes.length ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher un ingrédient ou une recette (ex. bœuf)',
         autocomplete: 'off', 'aria-label': 'Chercher un ingrédient ou une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
@@ -1116,6 +1125,21 @@ function ecranRecettes() {
 }
 
 function ouvrirRecette(id) { recetteId = id; portionsVues = null; window.scrollTo(0, 0); afficher(); }
+
+/** Repas de la semaine : recettes avec une date « semaine », dans l'ordre où elles ont été ajoutées (0.12.0). */
+function repasSemaine() {
+  return (donnees.recettes || []).filter(r => r.semaine).sort((a, b) => String(a.semaine).localeCompare(String(b.semaine)) || a.nom.localeCompare(b.nom, 'fr'));
+}
+
+/** Mettre (dans = true) ou enlever une recette des repas de la semaine ; partagé par la feuille Google. */
+async function mettreSemaine(r, dans) {
+  if (!!r.semaine === dans) return;
+  const avant = { semaine: r.semaine, semainePar: r.semainePar };
+  r.semaine = dans ? new Date().toISOString() : ''; r.semainePar = dans ? config.moi : '';
+  afficher();
+  const rep = await action('semaineRecette', { id: r.id, dans, par: config.moi }, rep => Object.assign(r, rep.recette));
+  if (!rep) { Object.assign(r, avant); afficher(); }
+}
 
 /** Une recette : portions (− / +, seulement à l'écran), ingrédients ajustés, instructions (🔥 à côté de la température du four), notes. */
 function ecranRecette() {
@@ -1160,6 +1184,9 @@ function ecranRecette() {
         h('span', {}, i.v === null ? i.texte : i.nom))))
         : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
       ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,
+      r.semaine ? h('div', { class: 'dans-semaine' }, h('span', {}, '📅 Dans les repas de la semaine'),
+        h('button', { class: 'secondaire petit-bouton', onclick: () => mettreSemaine(r, false) }, 'Enlever'))
+        : h('button', { class: 'secondaire large bouton-semaine', onclick: () => mettreSemaine(r, true) }, '📅 Ajouter à la semaine'),
       prep.length ? [h('h2', { class: 'titre-recette' }, 'Instructions'),
         h('ol', { class: 'etapes numerotees' }, prep.map(etape))] : null,
       r.notes ? [h('h2', { class: 'titre-recette' }, 'Notes'), h('p', { class: 'notes-recette' }, r.notes)] : null,
@@ -1295,7 +1322,7 @@ function ouvrirAjoutRecette(r, facteur, vues) {
     const existant = donnees.liste.find(a => !a.coche && !a.temporaire && memeArticle(a.nom, nom)) || null;
     lignes.push({ nom, quantite, coche: !existant || !!(existant.quantite && quantite), existant });
   }
-  ajoutRecette = { recette: r.nom, portions: vues, lignes };
+  ajoutRecette = { recette: r.nom, recetteId: r.id, portions: vues, lignes };
   fenetre = 'ajout-recette';
   afficher();
 }
@@ -1334,8 +1361,11 @@ function ecranAjoutRecette() {
 
 async function ajouterRecetteListe() {
   const choisis = ajoutRecette.lignes.filter(l => l.coche);
+  const recette = (donnees.recettes || []).find(r => r.id === ajoutRecette.recetteId);
   ajoutRecette = null; fenetre = null;
   afficher();
+  // Ingrédients d'une recette mis dans la liste : la recette va dans les repas de la semaine (0.12.0).
+  if (recette && choisis.length) mettreSemaine(recette, true);
   for (const l of choisis) {
     const ex = l.existant && donnees.liste.includes(l.existant) ? l.existant : null;
     if (ex) {
