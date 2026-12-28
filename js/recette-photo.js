@@ -2,6 +2,7 @@
 // ingrédients, étapes, notes). Pur (sans écran) : testé par outils/recette-photo-test.mjs. L'utilisateur relit toujours ensuite.
 import { lireIngredient, lireIngredients, lireEtapesGroupees, texteNombre, texteDesEtapes, memeArticle, tempsTotal } from './recettes.js';
 import { casse } from './recherche.js';
+import { corrigerTexte } from './dico.js';
 
 /** Minuscules sans accents (pour reconnaître les titres de section). */
 const simple = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe');
@@ -23,7 +24,7 @@ const MOTS_PORTION = /^(portions?|personnes?|parts?|services?|pers\.?)$/i;
 
 /** Nettoie une ligne lue : espaces, puces, cases à cocher. */
 function nettoyer(l) {
-  return String(l || '').replace(/[\u2022•●▪◦·]\s*/g, '').replace(/^[\s☐□■▢\-*+~=»«]+(?=[\s\d½¼¾⅓⅔\p{L}])/u, '').replace(/\s+/g, ' ')
+  return corrigerFractions(String(l || '')).replace(/[\u2022•●▪◦·]\s*/g, '').replace(/^[\s☐□■▢\-*+~=»«]+(?=[\s\d½¼¾⅓⅔\p{L}])/u, '').replace(/\s+/g, ' ')
     .replace(/(\d)\s*(?:m[!}|1iIt)]|rnl|m)(?=\s|$)/g, '$1 ml').trim(); // « 30m! », « 160mi », « 30mt », « 15m » : ml mal lu
 }
 
@@ -154,9 +155,33 @@ export function resumeLecture(r) {
 
 // Case à cocher au début d'une ligne, souvent mal lue : ☐, « O », « D », « QI », « [1 », « fa) », « © »… (suivie d'une majuscule).
 const PUCE = /^\s*(?:[☐□■▢◻❑•·●▪◦✓✔口]\s*|(?:[\[(][oO0QDIl1|]?[\])]?|[oO0QDIJl1|©®]{1,2}\)?|fa\)|=»|->|→|[«»+*=.¢])\s+(?=\p{Lu}))/u;
-/** « Ya tasse », « ¥z des épices » : ½ mal lu par la lecture de secours. */
-const corrigerFractions = t => t.replace(/(^|\s)(?:Ya|Yz|¥z|¥2|Y2|%2)(?=\s)/g, '$1½').replace(/(^|\s)(?:Y4|¥4)(?=\s)/g, '$1¼')
-  .replace(/(^|[\s(])(?:Ya|Yz|¥z|¥2|Y2|%2|Va|Vz|V2)\s?(?=tasse|c\.|c\s|lb)/g, '$1½ '); // « Yatasse »
+/**
+ * Fractions mal lues (0.14.0, réglé sur les recettes que l'utilisateur a corrigées à la main) :
+ * ¼ = « Va », « Ve », « V4 », « Y4 », « a » ; ½ = « Vh », « h », « Vz », « V2 », « Ya », « Yz », « ¥z », « V » ;
+ * douteux (« Vs », « V½ » seul, fraction disparue « ( tasse) ») : on devine, et la ligne est montrée « ⚠️ à vérifier ».
+ */
+let doutes = null; // pendant analyserPages : [{ qte, apres }]
+const UNITE_F = '(?=\\s?(?:tasses?\\b|c\\s?[.,]|c\\s+[àa]\\s|lb\\b|[eé]\\s?à\\s))';
+const RE_F_QUART = new RegExp('(^|[\\s(])(?:Va|Ve|V4|Y4|¥4|a)\\s?' + UNITE_F, 'g');
+const RE_F_DEMI = new RegExp('(^|[\\s(])(?:Vh|h|Vz|V2|Ya|Yz|¥z|¥2|Y2|%2|V)\\s?' + UNITE_F, 'g');
+const RE_F_DOUTE = new RegExp('(^|[\\s(])(?:Vs|V½)\\s?' + UNITE_F, 'g');
+const RE_F_VIDE = /\(\s+(?=(?:tasses?\b|c\s?[.,]\s?[àa]\s))/g;
+function douter(texte, fin, qte, debut) {
+  if (!doutes) return;
+  const avant = texte.slice(0, debut).replace(/[\s(]+$/, '').split(/\s+/).slice(-3).join(' ');
+  const apres = texte.slice(fin).replace(/^\s*(?:tasses?|c\s?[.,]?\s?[àa]\s?(?:soupe|th[ée]|caf[ée])|lb)\s*/i, '').replace(/^\([^)]*\)\s*/, '')
+    .replace(/^[\s)(.,;:]+/, '').split(/\s+/).slice(0, 4).join(' ');
+  doutes.push({ qte, apres, avant });
+}
+const corrigerFractions = t => t
+  .replace(/(^|\s)(?:Ya|Yz|¥z|¥2|Y2|%2)(?=\s)/g, '$1½').replace(/(^|\s)(?:Y4|¥4)(?=\s)/g, '$1¼')
+  .replace(/(\d)\s*[Vv]\s*([½¼¾⅓⅔])/g, '$1 $2')                         // « 1 V½c. » = « 1 ½ c. »
+  .replace(/(^|[\s(])[lI|]\s+(?=[½¼¾⅓⅔]|V[a-z4½])/g, '$11 ')               // « l Ve tasse » = « 1 ¼ tasse »
+  .replace(/(^|[\s(])[lI|]\s*(?=c\s?[.,]\s?[àa]\s)/g, '$11 ')            // « lc.à soupe » = « 1 c. à soupe »
+  .replace(/([½¼¾⅓⅔])\s*[eé]\s*[àa]\s+(?=soupe|th)/g, '$1 c. à ')            // « ½eà soupe »
+  .replace(RE_F_QUART, '$1¼ ').replace(RE_F_DEMI, '$1½ ')
+  .replace(RE_F_DOUTE, (m, a, i, tout) => { douter(tout, i + m.length, '½', i + a.length); return a + '½ '; })
+  .replace(RE_F_VIDE, (m, i, tout) => { douter(tout, i + m.length, '¼', i); return '(¼ '; });
 const lettres = t => (t.match(/\p{L}/gu) || []).length;
 /** Ligne lue utile : du texte (pas du bruit lu dans une photo de plat), ou un numéro d'étape seul. */
 const utile = t => /^\d{1,2}\s*[.)]?$/.test(t) || (lettres(t) >= 2 && lettres(t) / t.replace(/\s/g, '').length >= 0.45);
@@ -808,7 +833,35 @@ export function fusionnerListes(listes) {
   return res;
 }
 
-export function analyserPages(pages) {
+export function analyserPages(pages, { connus } = {}) {
+  doutes = [];
+  try { return corrigerLecture(analyserPages0(pages), connus); } finally { doutes = null; }
+}
+
+/**
+ * Après la lecture (0.14.0) : fautes de français corrigées (dico.js) et lignes dont une quantité a été devinée
+ * -> res.aVerifier (montrées « ⚠️ à vérifier » dans la fiche).
+ */
+function corrigerLecture(res, connus) {
+  const c = t => corrigerTexte(t, connus);
+  if (res.nom) res.nom = c(res.nom);
+  if (res.ingredients) res.ingredients = c(res.ingredients).replace(/(^|\s)([Mm])ais(?=\s|$|,)/g, (m, a, M) => a + M + 'aïs');
+  if (res.preparation) res.preparation = c(res.preparation);
+  res.restes = (res.restes || []).map(c);
+  const lignes = [...String(res.ingredients || '').split('\n'), ...String(res.preparation || '').split('\n')]
+    .map(l => l.replace(/^\s*(?:#|-)\s*/, '').trim()).filter(Boolean);
+  const v = [];
+  for (const d of doutes || []) {
+    const apres = c(d.apres), avant = c(d.avant || '');
+    const l = (apres.length >= 4 && lignes.find(x => x.includes(apres))) || (avant.length >= 6 && lignes.find(x => x.includes(avant + ' ' + d.qte)))
+      || lignes.find(x => x.startsWith(d.qte + ' '));
+    if (l && !v.includes(l)) v.push(l);
+  }
+  res.aVerifier = v;
+  return res;
+}
+
+function analyserPages0(pages) {
   const simples = [], etapes = [], grilles = [], restes = [];
   let nom = '', total = '';
   for (const p of pages || []) {

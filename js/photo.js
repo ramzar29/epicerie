@@ -246,7 +246,41 @@ export async function lireImage(fichier, progres = () => {}, surMoteur = () => {
     try { res.bandes = await bandesDeLaPhoto(fichier, res, progres); }
     catch (e) { console.warn('bandes', e); res.bandes = []; }
   }
+  Object.defineProperty(res, 'fichier', { value: fichier, enumerable: false }); // pour « 📤 » (photo réduite), jamais dans le JSON
   return res;
+}
+
+// ------------------------------------------------------------------ netteté (photo floue, 0.14.0)
+
+/** Seuil : tes photos nettes donnent 368 et plus ; les mêmes, floutées de 1,5 px, 47 et moins. */
+export const SEUIL_FLOU = 60;
+
+/** Netteté d'une photo : variance du laplacien sur l'image en gris, 1000 px de large. Pur : testable. */
+export function nettete(gris, W, H) {
+  let s = 0, s2 = 0, n = 0;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    const l = 4 * gris[i] - gris[i - 1] - gris[i + 1] - gris[i - W] - gris[i + W];
+    s += l; s2 += l * l; n++;
+  }
+  return n ? s2 / n - (s / n) ** 2 : 0;
+}
+
+/** -> netteté de la photo (nombre ; grand = net), ou null si on ne peut pas la mesurer. */
+export async function mesurerNettete(fichier) {
+  try {
+    const bm = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
+    const W = 1000, H = Math.max(3, Math.round(bm.height * W / bm.width));
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bm, 0, 0, W, H);
+    bm.close && bm.close();
+    const px = ctx.getImageData(0, 0, W, H).data;
+    const gris = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) gris[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    c.width = c.height = 0;
+    return nettete(gris, W, H);
+  } catch (e) { console.warn('netteté', e); return null; }
 }
 
 // ------------------------------------------------------------------ bandes de couleur (titres d'étapes, 0.10.0)

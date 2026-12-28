@@ -1,9 +1,9 @@
 // Service worker : garde l'app disponible hors ligne.
 // Change VERSION à chaque mise à jour publiée (même numéro que VERSION_APP dans js/app.js).
-const VERSION = 'epicerie-v0.13.1';
+const VERSION = 'epicerie-v0.14.0';
 const FICHIERS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/api.js', 'js/recherche.js', 'js/qrcode.js', 'js/android.js', 'js/prix.js', 'js/photo.js', 'js/recettes.js', 'js/recette-photo.js',
+  'js/app.js', 'js/api.js', 'js/recherche.js', 'js/qrcode.js', 'js/android.js', 'js/prix.js', 'js/photo.js', 'js/recettes.js', 'js/recette-photo.js', 'js/dico.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'
 ];
 

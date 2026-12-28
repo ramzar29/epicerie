@@ -4,11 +4,12 @@ import { mots, separerNom, rechercheParDefaut, indexer, correspond, normaliser }
 import qrcode from './qrcode.js';
 import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meilleurComparable } from './prix.js';
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
-import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js';
+import { lireImage, proposer, MOTEURS, scannerDispo, scanner, mesurerNettete, SEUIL_FLOU } from './photo.js';
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
+import { motsConnus } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.13.1';
+const VERSION_APP = 'Ma Popote · v0.14.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1227,6 +1228,7 @@ function ecranModifierRecette() {
       h('div', { class: 'relire' }, h('span', { class: 'petit' }, 'Il en manque ?'),
         h('button', { class: 'secondaire petit-bouton', onclick: () => prendrePhoto(f => relireIngredients(b, f), { plusieurs: true }) }, '📷 Relire les ingrédients'),
         h('button', { class: 'secondaire petit-bouton', 'aria-label': 'Relire les ingrédients depuis une image', onclick: () => choisirImage(false, f => relireIngredients(b, f), { plusieurs: true }) }, '🖼️')),
+      aVerifierLus(b),
       champ('ingredients', 'Ingrédients (un par ligne)', { lignes: 8, max: 20000, apres: majApercu,
         exemple: '1 lb bœuf haché\n1 oignon, haché\n2 boîtes (398 ml) maïs en crème\n½ tasse lait' }),
       restesLus(b),
@@ -1280,7 +1282,7 @@ async function enregistrerRecette() {
   const b = brouillon;
   if (!String(b.nom || '').trim()) { toast('Écris le nom de la recette.'); document.getElementById('rec-nom')?.focus(); return; }
   // Les étoiles ne passent pas par « Modifier » (l'autre téléphone a pu les changer entre-temps).
-  const { etoiles, choixAutre, dePhoto, photoNouvelle, photoEnlevee, photo: _photo, _cartes, restes: _restes, ...recette } = b;
+  const { etoiles, choixAutre, dePhoto, photoNouvelle, photoEnlevee, photo: _photo, _cartes, restes: _restes, aVerifier: _aVerifier, ...recette } = b;
   const rep = await action('enregistrerRecette', { recette: b.id ? recette : { ...recette, etoiles: etoiles || 0 }, par: config.moi }, rep => {
     donnees.recettes = [...(donnees.recettes || []).filter(r => r.id !== rep.recette.id), rep.recette];
   });
@@ -1401,12 +1403,13 @@ function ecranPhotoRecette() {
         p.moteur === 'secours' ? h('p', { class: 'petit centre' }, 'La première fois, l\'app télécharge le module de lecture (environ 10 Mo). Ensuite, c\'est plus rapide.') : null),
       h('button', { class: 'secondaire large', onclick: () => { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } }, 'Annuler'));
   } else {
-    const a = analyserPages(p.pages);
+    const a = analyserPages(p.pages, { connus: motsConnus(donnees.recettes) });
     corps.push(h('h2', {}, 'Recette lue'),
       p.lignes.length ? h('div', { class: 'carte' },
         h('div', { class: 'nom-article' }, a.nom || '(nom à écrire)'),
         h('div', { class: 'petit' }, resumeLecture(a) || 'Rien de reconnu comme ingrédient ou étape : tout sera à placer dans la fiche.'),
-        h('div', { class: 'petit' }, p.nbPhotos + (p.nbPhotos > 1 ? ' photos lues' : ' photo lue') + ' · ' + (MOTEURS[p.moteur] || '')))
+        h('div', { class: 'petit' }, p.nbPhotos + (p.nbPhotos > 1 ? ' photos lues' : ' photo lue') + ' · ' + (MOTEURS[p.moteur] || '')),
+        a.aVerifier.length ? h('div', { class: 'petit avis-verifier' }, '⚠️ ' + a.aVerifier.length + (a.aVerifier.length > 1 ? ' quantités mal lues, à vérifier dans la fiche' : ' quantité mal lue, à vérifier dans la fiche')) : null)
         : h('p', { class: 'vide' }, 'Aucun texte lisible sur cette image. Essaie une photo plus nette, bien éclairée, ou une capture d\'écran.'),
       h('div', { class: 'boutons-photo' },
         h('button', { class: 'secondaire', onclick: () => { p.etape = 'choix'; afficher(); } }, '＋ Autre photo'),
@@ -1443,8 +1446,11 @@ async function lirePhotoRecette(fichiers) {
   };
   try {
     for (rang = 0; rang < liste.length; rang++) {
+      if (!(await accepterNettete(liste[rang], rang, liste.length))) { if (actif()) { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } return; }
+      if (!actif()) return;
       const r = await lireImage(liste[rang], progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return; // annulé
+      r.nettete = liste[rang]._nettete;
       p.lignes.push(...r.lignes); p.moteur = r.moteur;
       if (r.lignes.some(l => l.trim())) { p.pages.push(pageLue(r)); derniereLecture = { quand: new Date().toISOString(), pages: p.pages }; }
       if (r.lignes.length) p.nbPhotos++;
@@ -1606,8 +1612,9 @@ async function relireEtape(b, cle, c, fichiers) {
 async function relireIngredients(b, fichiers) {
   const pages = await lirePages(fichiers);
   if (!pages || brouillon !== b) return;
-  const a = analyserPages(pages);
+  const a = analyserPages(pages, { connus: motsConnus(donnees.recettes) });
   const r = ajouterIngredients(b.ingredients, a.ingredients);
+  b.aVerifier = [...new Set([...(b.aVerifier || []), ...(a.aVerifier || [])])];
   const avant = (b.restes || []).length;
   b.restes = [...new Set([...(b.restes || []), ...(a.restes || [])])];
   if (r.ajoutes) b.ingredients = r.texte;
@@ -1620,6 +1627,16 @@ async function relireIngredients(b, fichiers) {
 function nettoyerRestes(b) {
   const deja = lireIngredients(b.ingredients || '');
   b.restes = (b.restes || []).filter(t => !deja.some(i => memeArticle(i.nom, t)));
+}
+
+/** ⚠️ (0.14.0) : lignes dont une quantité mal lue a été devinée ; une ligne disparaît d'ici dès qu'on la change. */
+function aVerifierLus(b) {
+  const tout = String(b.ingredients || '') + '\n' + String(b.preparation || '');
+  const v = (b.aVerifier || []).filter(l => tout.includes(l));
+  if (!v.length) return null;
+  return h('div', { class: 'avis-verifier' },
+    h('p', { class: 'petit' }, v.length > 1 ? '⚠️ Quantités mal lues sur la photo, à vérifier :' : '⚠️ Quantité mal lue sur la photo, à vérifier :'),
+    h('ul', {}, ...v.map(l => h('li', { class: 'petit' }, l.length > 90 ? l.slice(0, 90) + '…' : l))));
 }
 
 /** « Lu mais pas utilisé » : textes lus sur la photo que l'app n'a pas placés ; un toucher l'ajoute aux ingrédients. */
@@ -1657,8 +1674,11 @@ async function lirePages(fichiers) {
   const pages = [];
   try {
     for (rang = 0; rang < liste.length; rang++) {
+      if (!(await accepterNettete(liste[rang], rang, liste.length))) { if (actif()) { lecture = null; afficher(); } return null; }
+      if (!actif()) return null;
       const r = await lireImage(liste[rang], progres, m => { if (actif() && moi.moteur !== m) { moi.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return null;
+      r.nettete = liste[rang]._nettete;
       if (r.lignes.some(l => l.trim())) pages.push(pageLue(r));
     }
   } catch (e) {
@@ -1675,13 +1695,32 @@ async function lirePages(fichiers) {
 }
 
 /** Ce qu'on garde d'une lecture : texte, lignes et mots avec leur position (et la couleur du fond), moteur. */
-const pageLue = r => ({ lignes: r.lignes, boites: r.boites || [], mots: r.mots || [], bandes: r.bandes || [], largeur: r.largeur || 0, hauteur: r.hauteur || 0, moteur: r.moteur || '' });
+const pageLue = r => {
+  const p = { lignes: r.lignes, boites: r.boites || [], mots: r.mots || [], bandes: r.bandes || [], largeur: r.largeur || 0, hauteur: r.hauteur || 0, moteur: r.moteur || '', nettete: r.nettete == null ? null : Math.round(r.nettete) };
+  if (r.fichier) Object.defineProperty(p, 'fichier', { value: r.fichier, enumerable: false });
+  return p;
+};
 
-/** 📤 : la dernière lecture (texte et positions, pas la photo) dans l'onglet « Diagnostic » de la feuille, pour vérifier la lecture. */
+/** Photo floue (0.14.0) : on prévient avant de lire. -> true = lire, false = arrêter (pour la reprendre). */
+async function accepterNettete(fichier, rang, nb) {
+  const n = await mesurerNettete(fichier);
+  fichier._nettete = n;
+  if (n == null || n >= SEUIL_FLOU) return true;
+  return confirm((nb > 1 ? 'La photo ' + (rang + 1) : 'La photo') + ' semble floue : la lecture risque d\'être mauvaise.\n\n'
+    + 'OK : la lire quand même\nAnnuler : arrêter pour la reprendre (bien à plat, bonne lumière, sans bouger)');
+}
+
+/** 📤 : la dernière lecture (texte, positions et photo réduite à 1600 px) dans le fichier des photos, pour vérifier la lecture. */
 async function envoyerDiagnostic() {
   if (!derniereLecture) return;
+  toast('Envoi de la lecture…', 2500);
   const rond = o => ({ ...o, g: Math.round(o.g), d: Math.round(o.d), h: Math.round(o.h), b: Math.round(o.b) });
-  const pages = derniereLecture.pages.map(p => ({ ...p, boites: p.boites.map(rond), mots: p.mots.map(rond), bandes: p.bandes.map(rond) }));
+  const pages = [];
+  for (const p of derniereLecture.pages) {
+    let photo = '';
+    if (p.fichier) { try { photo = await reduireImage(p.fichier, 1600, 0.7); } catch (e) { console.warn('photo diagnostic', e); } }
+    pages.push({ ...p, boites: p.boites.map(rond), mots: p.mots.map(rond), bandes: p.bandes.map(rond), photo });
+  }
   const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages });
   const ok = await action('diagnostic', { donnees: texte, par: config.moi });
   if (ok) toast('Lecture envoyée. Tu peux le dire à Claude.', 4000);

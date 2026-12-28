@@ -524,6 +524,10 @@ img.en-attente { background: var(--accent-pale); }
 .bandeau-maj .fermer-maj { background: none; border: 0; color: #3e2b00; font-size: 18px; padding: 4px 6px; min-width: 0; }
 
 /* 0.11.0 : « Lu mais pas utilisé » et 📤 */
+.avis-verifier { background: var(--orange-pale); color: var(--orange); border-radius: 12px; padding: 8px 12px; margin: 6px 0; }
+.avis-verifier p { margin: 0 0 4px; font-weight: 600; }
+.avis-verifier ul { margin: 0; padding-left: 18px; }
+.carte .avis-verifier { margin: 8px 0 0; font-weight: 600; }
 .restes-lus { margin: 4px 0 8px; }
 .restes-lus .petit { margin: 0 0 6px; }
 .puces-restes { display: flex; flex-wrap: wrap; gap: 6px; }
