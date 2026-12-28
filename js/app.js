@@ -6,9 +6,9 @@ import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meill
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS, scannerDispo, scanner } from './photo.js';
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
-import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal } from './recettes.js';
+import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.11.3';
+const VERSION_APP = 'Ma Popote · v0.11.4';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1117,7 +1117,7 @@ function ecranRecettes() {
 
 function ouvrirRecette(id) { recetteId = id; portionsVues = null; window.scrollTo(0, 0); afficher(); }
 
-/** Une recette : portions (− / +, seulement à l'écran), ingrédients ajustés, four, instructions, notes. */
+/** Une recette : portions (− / +, seulement à l'écran), ingrédients ajustés, instructions (🔥 à côté de la température du four), notes. */
 function ecranRecette() {
   const r = recetteOuverte();
   const retour = () => { recetteId = null; portionsVues = null; afficher(); };
@@ -1128,10 +1128,12 @@ function ecranRecette() {
   const ingredients = lireIngredients(r.ingredients);
   // Anciennes « étapes de cuisson » : ajoutées à la fin des instructions (0.11.3).
   const prep = lireEtapesGroupees([r.preparation, r.etapesCuisson].filter(Boolean).join('\n'));
+  // « four » + température dans une ligne : 🔥 à côté de la température (le texte ne change pas).
+  const avecFour = t => morceauxFour(t).map(m => typeof m === 'string' ? m : h('span', { class: 'puce-four' }, '🔥 ' + m.four));
   // Étape avec titre : titre en gras, puis ses points ; sinon une phrase.
   const etape = (e, i) => h('li', { class: 'etape' }, h('span', { class: 'num-etape', 'aria-hidden': 'true' }, String(i + 1)),
-    h('div', {}, e.titre ? h('strong', { class: 'titre-etape' }, e.titre) : null,
-      e.titre && e.points.length ? h('ul', { class: 'points-etape' }, e.points.map(p => h('li', {}, p))) : e.points.join(' ')));
+    h('div', {}, e.titre ? h('strong', { class: 'titre-etape' }, avecFour(e.titre)) : null,
+      e.titre && e.points.length ? h('ul', { class: 'points-etape' }, e.points.map(p => h('li', {}, avecFour(p)))) : avecFour(e.points.join(' '))));
   const n = nbEtoiles(r);
   return h('div', {},
     entete(r.nom, retour),
@@ -1158,7 +1160,6 @@ function ecranRecette() {
         h('span', {}, i.v === null ? i.texte : i.nom))))
         : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
       ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,
-      r.four ? h('p', { class: 'four-recette' }, h('span', { class: 'puce-four' }, '🔥 ' + r.four)) : null,
       prep.length ? [h('h2', { class: 'titre-recette' }, 'Instructions'),
         h('ol', { class: 'etapes numerotees' }, prep.map(etape))] : null,
       r.notes ? [h('h2', { class: 'titre-recette' }, 'Notes'), h('p', { class: 'notes-recette' }, r.notes)] : null,
@@ -1204,7 +1205,6 @@ function ecranModifierRecette() {
       restesLus(b),
       h('p', { class: 'petit' }, 'Écris la quantité au début de la ligne : « 2 tasses de farine », « 1 ½ c. à soupe huile ». Une ligne sans nombre (« Sel et poivre ») ne change pas avec les portions.'),
       apercu,
-      h('div', { class: 'champs-temps' }, champ('four', '🔥 Four', { exemple: 'ex. 375 °F', max: 40 })),
       editeurEtapes(b, 'preparation', 'Instructions'),
       champ('notes', 'Notes', { lignes: 3, max: 10000, exemple: 'ex. Se congèle bien.' }),
       h('div', { class: 'actions' },

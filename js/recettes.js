@@ -215,6 +215,26 @@ export function texteMinutes(n) {
   return Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + String(n % 60).padStart(2, '0') : '');
 }
 
+// Température du four : 3 chiffres, ° ou « degrés » (facultatif), F ou C (« 450°F », « 375 °F », « 200 degrés C »).
+const RE_TEMP_FOUR = /\b\d{3}\s*(?:°|º|degr[ée]s?)?\s*[FC]\b/gi;
+/**
+ * Une ligne d'instructions coupée en morceaux (0.11.4) : textes (string) et températures du four ({ four: '450°F' }).
+ * Seulement si la ligne contient le mot « four » (pas « enfourner », « fourchette ») ; le texte n'est pas changé.
+ */
+export function morceauxFour(texte) {
+  const s = String(texte || '');
+  if (!/(^|[^\p{L}])four([^\p{L}]|$)/iu.test(s)) return [s];
+  const res = [];
+  let i = 0;
+  for (const m of s.matchAll(RE_TEMP_FOUR)) {
+    if (m.index > i) res.push(s.slice(i, m.index));
+    res.push({ four: m[0] });
+    i = m.index + m[0].length;
+  }
+  if (i < s.length) res.push(s.slice(i));
+  return res.length ? res : [s];
+}
+
 /** Temps total écrit, sinon préparation + cuisson additionnées (si les deux se lisent), sinon ''. */
 export function tempsTotal(r) {
   if (r.total) return r.total;
