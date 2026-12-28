@@ -529,3 +529,67 @@ img.en-attente { background: var(--accent-pale); }
 .puces-restes { display: flex; flex-wrap: wrap; gap: 6px; }
 .puce-reste { border: 1px dashed var(--accent, #2e7d32); background: transparent; color: var(--accent, #2e7d32); border-radius: 999px; padding: 6px 12px; font-size: 15px; min-width: 0; }
 .lien-diagnostic { display: block; margin: 8px 0; background: none; border: 0; padding: 4px 0; color: var(--texte-doux, #666); font-size: 14px; text-decoration: underline; min-width: 0; }
+
+/* ================= Style « Vivant » (0.13.0) : même vert, dégradés, formes arrondies, ombres vertes ================= */
+:root {
+  --accent-vif: #2fa35f;
+  --pale-2: #c8ecd5;
+  --degrade: linear-gradient(135deg, var(--accent), var(--accent-vif));
+  --ombre-verte: 0 6px 16px rgba(31, 122, 69, .30);
+  --ombre-carte: 0 4px 14px rgba(31, 122, 69, .12);
+  --ombre-legere: 0 2px 8px rgba(20, 30, 50, .08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-vif: #8ee0ad;
+    --pale-2: #1f4a33;
+    --ombre-verte: 0 6px 16px rgba(0, 0, 0, .45);
+    --ombre-carte: 0 4px 14px rgba(0, 0, 0, .35);
+    --ombre-legere: 0 2px 8px rgba(0, 0, 0, .3);
+  }
+}
+body { background: var(--fond) linear-gradient(180deg, var(--accent-pale), var(--fond) 360px) no-repeat; }
+
+/* Barre du haut : dégradé, coins du bas arrondis */
+.entete { background: var(--degrade); border-radius: 0 0 24px 24px; box-shadow: var(--ombre-verte); }
+
+/* Boutons en pilule */
+.principal, .secondaire, .danger, .bouton { border-radius: 999px; }
+.principal { background: var(--degrade); border: 0; box-shadow: var(--ombre-verte); }
+.secondaire, .danger { box-shadow: var(--ombre-legere); }
+
+/* Champs : sans contour, en relief (dans les fenêtres, le contour reste) */
+input[type=search] { border-radius: 999px; border-color: transparent; box-shadow: var(--ombre-legere); }
+.principal-contenu input[type=text] { border-color: transparent; box-shadow: var(--ombre-legere); }
+
+/* Puces de catégories et de tri */
+.puce { border-color: transparent; box-shadow: var(--ombre-legere); }
+.puce.active { background: var(--degrade); border-color: transparent; }
+
+/* Cartes : sans contour, ombre verte, trait vert à gauche (recettes, circulaires) */
+.carte { border-color: transparent; border-radius: 18px; box-shadow: var(--ombre-carte); }
+.carte-circulaire { border-left: 6px solid var(--accent-vif); }
+.logo-recette { border-radius: 50%; background: linear-gradient(135deg, var(--accent-pale), var(--pale-2)); }
+.logo-recette.photo { border-radius: 50%; }
+
+/* Repas de la semaine : encadré en dégradé, titre blanc */
+.semaine { background: var(--degrade); border-radius: 22px; box-shadow: var(--ombre-verte); }
+.semaine h2, .semaine h2 .nb { color: var(--accent-texte); }
+.semaine .carte-semaine { border-left: 0; }
+.bouton-fait { border-radius: 999px; }
+.dans-semaine { border-radius: 18px; }
+
+/* Onglets du bas : bulle flottante */
+.onglets {
+  left: 10px; right: 10px; bottom: calc(8px + env(safe-area-inset-bottom)); padding-bottom: 0;
+  border: 0; border-radius: 22px; box-shadow: 0 8px 24px rgba(20, 30, 50, .18);
+}
+.onglet { border-radius: 22px; }
+.onglet.actif .onglet-icone { background: var(--accent-pale); border-radius: 14px; padding: 0 16px; }
+.pastille { background: var(--degrade); }
+body { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+
+/* Fenêtres et étapes */
+.feuille { border-radius: 24px 24px 0 0; }
+.num-etape { background: var(--degrade); }
+.principal-contenu select { border-color: transparent; border-radius: 999px; box-shadow: var(--ombre-legere); }
