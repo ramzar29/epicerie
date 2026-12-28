@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.16.0';
+const VERSION_APP = 'Ma Popote · v0.16.1';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1788,7 +1788,9 @@ async function imagePourIA(fichier) {
 /** Recette lue par l'IA -> même forme qu'analyserPages. */
 function recetteDeIA(r) {
   const connus = motsConnus(donnees.recettes);
-  const t = v => corrigerTexte(String(v == null ? '' : v).trim(), connus);
+  // Renvois vers une note en bas de fiche (« roses** », « *Cuire… ») : les astérisques sont enlevés (0.16.1).
+  const sansRenvoi = s => s.replace(/(\S)\*{1,3}(?=[\s.,;:!?)»]|$)/g, '$1').replace(/^\*{1,3}\s*/, '');
+  const t = v => corrigerTexte(sansRenvoi(String(v == null ? '' : v).trim()), connus);
   return { nom: t(r.nom), portions: t(r.portions).replace(/\s*portions?$/i, ''), total: t(r.total), four: t(r.four), prep: '', cuisson: '', notes: '',
     ingredients: (r.ingredients || []).map(t).filter(Boolean).join('\n'),
     preparation: texteDesEtapes((r.etapes || []).map(e => { const titre = t(e.titre), points = (e.points || []).map(t).filter(Boolean);
