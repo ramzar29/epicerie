@@ -3,7 +3,7 @@
 // La photo ne quitte jamais le téléphone et n'est jamais gardée (fichier temporaire du cache effacé tout de suite).
 import { normaliser } from './recherche.js';
 
-export const MOTEURS = { mlkit: '⚡ ML Kit', secours: '🐢 Lecture de secours' };
+export const MOTEURS = { mlkit: '⚡ ML Kit', secours: '🐢 Lecture de secours', ia: '✨ Lecture par l\'IA (Gemini Flash)' };
 const URL_TESSERACT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const TYPES_DIRECTS = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 

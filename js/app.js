@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.14.0';
+const VERSION_APP = 'Ma Popote · v0.15.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -99,6 +99,10 @@ function messageErreur(e) {
   if (m === 'recette-introuvable') return 'Cette recette a été supprimée.';
   if (m === 'photo-invalide' || m === 'photo-trop-grosse') return 'Cette photo n\'a pas pu être enregistrée (format ou taille).';
   if (/openById|SpreadsheetApp\.create|autoris|permission/i.test(m)) return 'Photos pas encore autorisées dans le script Google (voir les instructions).';
+  if (m === 'cle-ia-invalide') return 'Cette clé ne ressemble pas à une clé Gemini : recopie-la au complet.';
+  if (m === 'cle-ia-refusee') return 'Google refuse la clé Gemini : vérifie-la dans Réglages.';
+  if (m === 'limite-ia') return 'Limite du jour de l\'IA atteinte : la photo est lue par le téléphone.';
+  if (m === 'pas-de-cle-ia' || m === 'ia-indisponible') return 'L\'IA ne répond pas : la photo est lue par le téléphone.';
   if (m === 'action-inconnue') return 'Le serveur n\'est pas encore à jour : réessaie dans quelques minutes.';
   if (/^Flipp a répondu/.test(m)) return 'Les circulaires ne répondent pas pour l\'instant (' + m + '). Réessaie plus tard.';
   if (/Failed to fetch|NetworkError|HTTP/.test(m)) return 'Pas de connexion au serveur.';
@@ -846,6 +850,7 @@ function carteRabais(r, changement) {
 // ------------------------------------------------------------------ Réglages
 
 function ecranReglages() {
+  const cleIA = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Clé Gemini', 'aria-label': 'Clé Gemini', spellcheck: 'false' });
   const fermer = () => { fenetre = null; afficher(); };
   const code = h('input', { type: 'text', value: donnees.codePostal ? donnees.codePostal.replace(/^(...)(...)$/, '$1 $2') : '',
     maxlength: 7, autocomplete: 'postal-code', 'aria-label': 'Code postal', style: 'text-transform:uppercase' });
@@ -869,6 +874,15 @@ function ecranReglages() {
         h('div', {}, h('strong', {}, 'Code postal'), h('div', { class: 'petit' }, 'Pour trouver les circulaires de ta région (commun à toute la famille).')),
         h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCodePostal(code.value); } },
           code, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))),
+      h('div', { class: 'ligne-reglage empile' },
+        h('div', {}, h('strong', {}, '✨ Lecture des recettes par l\'IA'),
+          h('div', { class: 'petit' }, donnees.ia
+            ? 'Active : les photos de recettes sont lues par Google Gemini Flash (clé gratuite, commune à la famille). Si l\'IA ne répond pas, le téléphone lit la photo lui-même.'
+            : 'Colle ici ta clé Gemini gratuite, créée sur aistudio.google.com (« Get API key »). Elle est gardée dans ton script Google, jamais sur ce téléphone.')),
+        donnees.ia
+          ? h('button', { class: 'secondaire', disabled: !!occupe, onclick: () => changerCleIA('') }, 'Enlever la clé')
+          : h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCleIA(cleIA.value); } },
+            cleIA, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))),
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Épiceries'), h('div', { class: 'petit' }, 'Cochées = leurs circulaires sont lues et comparées. Les autres épiceries trouvées dans ta région sont ajoutées ici automatiquement, décochées.')),
         tous.length ? h('div', { class: 'liste-magasins' }, tous.map(m => h('label', { class: 'ligne-magasin' },
@@ -1403,9 +1417,9 @@ function ecranPhotoRecette() {
         p.moteur === 'secours' ? h('p', { class: 'petit centre' }, 'La première fois, l\'app télécharge le module de lecture (environ 10 Mo). Ensuite, c\'est plus rapide.') : null),
       h('button', { class: 'secondaire large', onclick: () => { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } }, 'Annuler'));
   } else {
-    const a = analyserPages(p.pages, { connus: motsConnus(donnees.recettes) });
+    const a = combinerIA(p.pages.length ? analyserPages(p.pages, { connus: motsConnus(donnees.recettes) }) : null, p.ia);
     corps.push(h('h2', {}, 'Recette lue'),
-      p.lignes.length ? h('div', { class: 'carte' },
+      p.lignes.length || (p.ia || []).length ? h('div', { class: 'carte' },
         h('div', { class: 'nom-article' }, a.nom || '(nom à écrire)'),
         h('div', { class: 'petit' }, resumeLecture(a) || 'Rien de reconnu comme ingrédient ou étape : tout sera à placer dans la fiche.'),
         h('div', { class: 'petit' }, p.nbPhotos + (p.nbPhotos > 1 ? ' photos lues' : ' photo lue') + ' · ' + (MOTEURS[p.moteur] || '')),
@@ -1413,12 +1427,12 @@ function ecranPhotoRecette() {
         : h('p', { class: 'vide' }, 'Aucun texte lisible sur cette image. Essaie une photo plus nette, bien éclairée, ou une capture d\'écran.'),
       h('div', { class: 'boutons-photo' },
         h('button', { class: 'secondaire', onclick: () => { p.etape = 'choix'; afficher(); } }, '＋ Autre photo'),
-        h('button', { class: 'principal', disabled: !p.lignes.length, onclick: () => {
+        h('button', { class: 'principal', disabled: !p.lignes.length && !(p.ia || []).length, onclick: () => {
           brouillon = { ...nouvelleRecette(), ...a, categorie: categorieFiltre === '-' ? '' : categorieFiltre, dePhoto: true };
           photoRecette = null; fenetre = 'recette'; afficher();
         } }, 'Ouvrir la recette')),
       p.lignes.length ? h('p', { class: 'petit' }, 'Il manque une page ? « Autre photo » ajoute la suite.') : null,
-      p.lignes.length ? h('button', { class: 'lien-diagnostic', onclick: envoyerDiagnostic }, '📤 Envoyer la lecture pour vérification') : null);
+      p.lignes.length || (p.ia || []).length ? h('button', { class: 'lien-diagnostic', onclick: envoyerDiagnostic }, '📤 Envoyer la lecture pour vérification') : null);
   }
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille', role: 'dialog', 'aria-modal': 'true' },
@@ -1445,14 +1459,41 @@ async function lirePhotoRecette(fichiers) {
     if (b) b.style.width = p.pct + '%';
   };
   try {
+    // Photos floues : on prévient avant de lire (0.14.0).
     for (rang = 0; rang < liste.length; rang++) {
       if (!(await accepterNettete(liste[rang], rang, liste.length))) { if (actif()) { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } return; }
       if (!actif()) return;
+    }
+    // ✨ Lecture par l'IA (0.15.0) : toutes les photos d'un coup ; sinon (pas de clé, limite, pas de réseau) le téléphone.
+    let parIA = false;
+    if (donnees.ia && navigator.onLine !== false) {
+      const etatIA = (texte, pct) => { if (!actif()) return; p.statut = texte; p.pct = pct; const st = document.getElementById('photo-statut'), b = document.getElementById('photo-barre');
+        if (st) st.textContent = texte; if (b) b.style.width = pct + '%'; };
+      p.moteur = 'ia'; afficher(); etatIA(liste.length > 1 ? 'Envoi des ' + liste.length + ' photos à l\'IA…' : 'Envoi de la photo à l\'IA…', 15);
+      try {
+        const photos = [];
+        for (const f of liste) photos.push(await imagePourIA(f));
+        if (!actif()) return;
+        etatIA('Lecture par l\'IA (10 à 30 secondes)…', 45);
+        const r = await appeler('lireRecetteIA', { photos });
+        if (!actif()) return;
+        p.ia = [...(p.ia || []), r.recette];
+        p.nbPhotos += liste.length;
+        p.fichiersIA = [...(p.fichiersIA || []), ...liste];
+        derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, modele: r.modele, fichiers: p.fichiersIA };
+        parIA = true;
+      } catch (e) {
+        console.warn('IA', e);
+        if (!actif()) return;
+        toast(messageErreur(e), 5000);
+      }
+    }
+    for (rang = 0; !parIA && rang < liste.length; rang++) {
       const r = await lireImage(liste[rang], progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return; // annulé
       r.nettete = liste[rang]._nettete;
       p.lignes.push(...r.lignes); p.moteur = r.moteur;
-      if (r.lignes.some(l => l.trim())) { p.pages.push(pageLue(r)); derniereLecture = { quand: new Date().toISOString(), pages: p.pages }; }
+      if (r.lignes.some(l => l.trim())) { p.pages.push(pageLue(r)); derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, fichiers: p.fichiersIA }; }
       if (r.lignes.length) p.nbPhotos++;
     }
     p.etape = 'resultat';
@@ -1701,6 +1742,41 @@ const pageLue = r => {
   return p;
 };
 
+/** Photo pour l'IA (0.15.0) : JPEG 1600 px (côté le plus long). -> { data (base64), mime }. */
+async function imagePourIA(fichier) {
+  const bm = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
+  const e = Math.min(1, 1600 / Math.max(bm.width, bm.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bm.width * e)); c.height = Math.max(1, Math.round(bm.height * e));
+  const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bm, 0, 0, c.width, c.height);
+  bm.close && bm.close();
+  const d = c.toDataURL('image/jpeg', 0.85);
+  c.width = c.height = 0;
+  return { data: d.slice(d.indexOf(',') + 1), mime: 'image/jpeg' };
+}
+
+/** Recette lue par l'IA -> même forme qu'analyserPages. */
+function recetteDeIA(r) {
+  const t = v => String(v == null ? '' : v).trim();
+  return { nom: t(r.nom), portions: t(r.portions).replace(/\s*portions?$/i, ''), total: t(r.total), four: t(r.four), prep: '', cuisson: '', notes: '',
+    ingredients: (r.ingredients || []).map(t).filter(Boolean).join('\n'),
+    preparation: texteDesEtapes((r.etapes || []).map(e => ({ titre: t(e.titre), points: (e.points || []).map(t) }))),
+    aVerifier: (r.aVerifier || []).map(t).filter(Boolean), restes: [], etapesCuisson: '' };
+}
+
+/** Lecture du téléphone (ou null) + lectures de l'IA : une seule recette (seulement les ingrédients qui manquent). */
+function combinerIA(base, ias) {
+  let a = base || { nom: '', portions: '', total: '', four: '', prep: '', cuisson: '', notes: '', ingredients: '', preparation: '', aVerifier: [], restes: [], etapesCuisson: '' };
+  for (const brut of ias || []) {
+    const r = recetteDeIA(brut);
+    a = { ...a, nom: a.nom || r.nom, portions: a.portions || r.portions, total: a.total || r.total, four: a.four || r.four,
+      ingredients: ajouterIngredients(a.ingredients, r.ingredients).texte,
+      preparation: [a.preparation, r.preparation].filter(Boolean).join('\n'),
+      aVerifier: [...new Set([...(a.aVerifier || []), ...r.aVerifier])] };
+  }
+  return a;
+}
+
 /** Photo floue (0.14.0) : on prévient avant de lire. -> true = lire, false = arrêter (pour la reprendre). */
 async function accepterNettete(fichier, rang, nb) {
   const n = await mesurerNettete(fichier);
@@ -1721,7 +1797,9 @@ async function envoyerDiagnostic() {
     if (p.fichier) { try { photo = await reduireImage(p.fichier, 1600, 0.7); } catch (e) { console.warn('photo diagnostic', e); } }
     pages.push({ ...p, boites: p.boites.map(rond), mots: p.mots.map(rond), bandes: p.bandes.map(rond), photo });
   }
-  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages });
+  const photosIA = [];
+  for (const f of derniereLecture.fichiers || []) { try { photosIA.push(await reduireImage(f, 1600, 0.7)); } catch (e) { console.warn('photo diagnostic', e); } }
+  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages, ia: derniereLecture.ia || null, modele: derniereLecture.modele || '', photosIA });
   const ok = await action('diagnostic', { donnees: texte, par: config.moi });
   if (ok) toast('Lecture envoyée. Tu peux le dire à Claude.', 4000);
 }
@@ -1997,6 +2075,14 @@ function changerCodePostal(valeur) {
   if (!/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(code)) { toast('Code postal non reconnu (ex. J5T 0C3).'); return; }
   if (code === donnees.codePostal) { toast('C\'est déjà ce code postal.'); return; }
   relecture('Recherche des circulaires pour ' + code.replace(/^(...)(...)$/, '$1 $2') + '…', 'codePostal', { code });
+}
+
+/** Clé Gemini (0.15.0) : envoyée au script, qui la garde ; '' = l'enlever. */
+async function changerCleIA(valeur) {
+  const cle = String(valeur || '').trim();
+  if (!cle && donnees.ia && !confirm('Enlever la clé Gemini ? Les photos de recettes seront lues par le téléphone.')) return;
+  if (!cle && !donnees.ia) { toast('Colle d\'abord la clé.'); return; }
+  await action('cleIA', { cle }, rep => { donnees.ia = !!rep.ia; });
 }
 
 function actualiser() { relecture('Lecture des circulaires…', 'actualiser', {}); }
