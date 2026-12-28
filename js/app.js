@@ -6,10 +6,10 @@ import { analyserPrix, textePrix, textePrixCourt, moinsCher, trierParPrix, meill
 import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, versionApk, nouvelApk, LIEN_APK } from './android.js';
 import { lireImage, proposer, MOTEURS, scannerDispo, scanner, mesurerNettete, SEUIL_FLOU } from './photo.js';
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
-import { motsConnus } from './dico.js';
+import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.15.1';
+const VERSION_APP = 'Ma Popote · v0.16.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1400,13 +1400,25 @@ function ecranPhotoRecette() {
   const fermer = () => { photoRecette = null; fenetre = null; afficher(); };
   const corps = [];
   if (p.etape === 'choix') {
-    corps.push(h('h2', {}, p.nbPhotos ? 'Photo suivante' : 'Recette depuis une photo'),
+    const pile = p.pile || [];
+    const n = pile.length;
+    corps.push(h('h2', {}, p.nbPhotos ? 'Photos suivantes' : 'Photos de la recette'),
+      n ? h('div', { class: 'pile-photos' }, ...pile.map((f, i) => h('div', { class: 'vignette-pile' },
+        h('img', { src: f._url || (f._url = URL.createObjectURL(f)), alt: 'Photo ' + (i + 1) }),
+        h('button', { class: 'enlever-pile', 'aria-label': 'Enlever la photo ' + (i + 1), onclick: () => {
+          try { URL.revokeObjectURL(f._url); } catch { /* rien */ }
+          p.pile = pile.filter(x => x !== f); afficher(); } }, '✕')))) : null,
       h('div', { class: 'grille-choix' },
-        h('button', { class: 'choix', onclick: () => prendrePhoto(lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '📷'), scannerDispo() ? 'Scanner les pages' : 'Prendre une photo'),
-        h('button', { class: 'choix', onclick: () => choisirImage(false, lirePhotoRecette, { plusieurs: true }) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir des images')),
-      h('p', { class: 'petit' }, p.nbPhotos ? 'La suite de la recette (autre page, autre capture) : elle s\'ajoute à ce qui est déjà lu.'
-        : 'Un livre, une fiche, une page de magazine ou une capture d\'écran. Recto et verso : prends-les avec l\'appareil photo, puis « Choisir des images » et sélectionne-les toutes. La fiche s\'ouvrira déjà remplie : tu pourras tout corriger.'),
-      h('p', { class: 'petit' }, '🔒 La photo reste sur ce téléphone et n\'est pas gardée.'),
+        h('button', { class: 'choix', onclick: () => prendrePhoto(ajouterPile, { plusieurs: true }) }, h('span', { class: 'gros' }, '📷'),
+          n ? '＋ Autre photo' : scannerDispo() ? 'Scanner les pages' : 'Prendre une photo'),
+        h('button', { class: 'choix', onclick: () => choisirImage(false, ajouterPile, { plusieurs: true }) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir des images')),
+      n ? h('button', { class: 'principal large', onclick: () => { const l = p.pile; p.pile = []; lirePhotoRecette(l); } },
+        (donnees.ia ? '✨ Lire ' : '🔎 Lire ') + (n > 1 ? 'les ' + n + ' photos' : 'la photo')) : null,
+      h('p', { class: 'petit' }, n ? 'Ajoute toutes les photos de la recette (recto, verso, pages), puis touche « Lire » : tout est lu d\'un coup.'
+        : p.nbPhotos ? 'La suite de la recette (autre page, autre capture) : elle s\'ajoute à ce qui est déjà lu.'
+        : 'Un livre, une fiche (recto et verso), une page de magazine ou une capture d\'écran. Prends toutes les photos, puis touche « Lire » : la fiche s\'ouvrira déjà remplie, tu pourras tout corriger.'),
+      h('p', { class: 'petit' }, donnees.ia ? '✨ Les photos sont lues par Google Gemini (clé gratuite : Google peut s\'en servir pour améliorer ses produits). L\'app ne les garde pas.'
+        : '🔒 La photo reste sur ce téléphone et n\'est pas gardée.'),
       p.nbPhotos ? h('button', { class: 'secondaire large', onclick: () => { p.etape = 'resultat'; afficher(); } }, 'Retour') : null);
   } else if (p.etape === 'lecture') {
     corps.push(h('h2', {}, 'Lecture de la photo'),
@@ -1441,6 +1453,18 @@ function ecranPhotoRecette() {
       ...corps));
 }
 
+/** 📷 / 🖼️ (0.16.0) : les photos s'empilent ; « Lire » les lit toutes d'un coup (une seule demande à l'IA). */
+async function ajouterPile(fichiers) {
+  const p = photoRecette;
+  if (!p) return;
+  const liste = Array.isArray(fichiers) ? fichiers : [fichiers];
+  for (let i = 0; i < liste.length; i++) {
+    if (photoRecette !== p) return;
+    if (await accepterNettete(liste[i], i, liste.length)) { liste[i]._accepte = true; p.pile = [...(p.pile || []), liste[i]]; }
+  }
+  if (photoRecette === p) { p.etape = 'choix'; afficher(); }
+}
+
 async function lirePhotoRecette(fichiers) {
   const p = photoRecette;
   if (!p) return;
@@ -1461,6 +1485,7 @@ async function lirePhotoRecette(fichiers) {
   try {
     // Photos floues : on prévient avant de lire (0.14.0).
     for (rang = 0; rang < liste.length; rang++) {
+      if (liste[rang]._accepte) continue; // déjà vérifiée en l'ajoutant à la pile
       if (!(await accepterNettete(liste[rang], rang, liste.length))) { if (actif()) { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } return; }
       if (!actif()) return;
     }
@@ -1474,13 +1499,18 @@ async function lirePhotoRecette(fichiers) {
         const photos = [];
         for (const f of liste) photos.push(await imagePourIA(f));
         if (!actif()) return;
-        etatIA('Lecture par l\'IA (10 à 30 secondes)…', 45);
-        const r = await appeler('lireRecetteIA', { photos });
+        const t0 = Date.now();
+        const tic = () => { const sec = Math.round((Date.now() - t0) / 1000);
+          etatIA('Lecture par l\'IA… ' + sec + ' s (jusqu\'à 2 min)', Math.min(95, 45 + Math.round(sec / 2))); };
+        tic();
+        const minuterie = setInterval(() => { if (!actif()) clearInterval(minuterie); else tic(); }, 1000);
+        let r;
+        try { r = await appeler('lireRecetteIA', { photos }); } finally { clearInterval(minuterie); }
         if (!actif()) return;
         p.ia = [...(p.ia || []), r.recette];
         p.nbPhotos += liste.length;
         p.fichiersIA = [...(p.fichiersIA || []), ...liste];
-        derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, modele: r.modele, fichiers: p.fichiersIA };
+        derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, modele: r.modele, journal: r.journal || [], fichiers: p.fichiersIA };
         parIA = true;
       } catch (e) {
         console.warn('IA', e);
@@ -1757,10 +1787,13 @@ async function imagePourIA(fichier) {
 
 /** Recette lue par l'IA -> même forme qu'analyserPages. */
 function recetteDeIA(r) {
-  const t = v => String(v == null ? '' : v).trim();
+  const connus = motsConnus(donnees.recettes);
+  const t = v => corrigerTexte(String(v == null ? '' : v).trim(), connus);
   return { nom: t(r.nom), portions: t(r.portions).replace(/\s*portions?$/i, ''), total: t(r.total), four: t(r.four), prep: '', cuisson: '', notes: '',
     ingredients: (r.ingredients || []).map(t).filter(Boolean).join('\n'),
-    preparation: texteDesEtapes((r.etapes || []).map(e => ({ titre: t(e.titre), points: (e.points || []).map(t) }))),
+    preparation: texteDesEtapes((r.etapes || []).map(e => { const titre = t(e.titre), points = (e.points || []).map(t).filter(Boolean);
+      // Étape sans titre sur la fiche : l'IA recopie parfois la phrase dans le titre.
+      return { titre: points.length === 1 && points[0] === titre ? '' : titre, points }; })),
     aVerifier: (r.aVerifier || []).map(t).filter(Boolean), restes: [], etapesCuisson: '' };
 }
 
@@ -1771,7 +1804,8 @@ function combinerIA(base, ias) {
     const r = recetteDeIA(brut);
     a = { ...a, nom: a.nom || r.nom, portions: a.portions || r.portions, total: a.total || r.total, four: a.four || r.four,
       ingredients: ajouterIngredients(a.ingredients, r.ingredients).texte,
-      preparation: [a.preparation, r.preparation].filter(Boolean).join('\n'),
+      // Même page relue : ses étapes (blocs « # Titre » + points) ne sont pas ajoutées une 2e fois.
+      preparation: [a.preparation, ...r.preparation.split(/\n(?=#)/).filter(b => b.trim() && !(a.preparation || '').includes(b.trim()))].filter(Boolean).join('\n'),
       aVerifier: [...new Set([...(a.aVerifier || []), ...r.aVerifier])] };
   }
   return a;
@@ -1799,7 +1833,7 @@ async function envoyerDiagnostic() {
   }
   const photosIA = [];
   for (const f of derniereLecture.fichiers || []) { try { photosIA.push(await reduireImage(f, 1600, 0.7)); } catch (e) { console.warn('photo diagnostic', e); } }
-  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages, ia: derniereLecture.ia || null, modele: derniereLecture.modele || '', photosIA });
+  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages, ia: derniereLecture.ia || null, modele: derniereLecture.modele || '', journal: derniereLecture.journal || [], photosIA });
   const ok = await action('diagnostic', { donnees: texte, par: config.moi });
   if (ok) toast('Lecture envoyée. Tu peux le dire à Claude.', 4000);
 }
