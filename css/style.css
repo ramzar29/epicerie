@@ -605,3 +605,10 @@ body { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
 .feuille { border-radius: 24px 24px 0 0; }
 .num-etape { background: var(--degrade); }
 .principal-contenu select { border-color: transparent; border-radius: 999px; box-shadow: var(--ombre-legere); }
+
+/* 0.16.5 : la Liste ne dépasse plus l'écran (gros caractères du téléphone) ; sinon la barre du bas glissait sous le bord. */
+.contenu-article { min-width: 0; }
+.etiquettes { flex-wrap: wrap; min-width: 0; }
+.ligne-article .variation, .ligne-article .etiquette { white-space: normal; overflow-wrap: anywhere; }
+html { overflow-x: hidden; }
+body { overflow-x: clip; } /* clip : pas de zone de défilement, la barre du haut reste collée */
