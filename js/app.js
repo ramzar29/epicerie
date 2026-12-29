@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.18.1';
+const VERSION_APP = 'Ma Popote · v0.18.2';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -369,21 +369,25 @@ function ecranPrenom() {
 
 function ecranListe() {
   const suggestions = h('div', { class: 'suggestions' });
+  let toutVoir = false; // 0.18.2 : les 6 moins chers d'abord, puis « Voir les n autres »
   const majSuggestions = () => {
     suggestions.replaceChildren();
     if (mots(saisie).length === 0) return;
-    const trouves = chercher(saisie, { magasin: magasinSaisie }).slice(0, 6);
+    const tous = chercher(saisie, { magasin: magasinSaisie });
+    const trouves = toutVoir ? tous : tous.slice(0, 6);
     if (!trouves.length) {
       suggestions.append(h('p', { class: 'petit' }, 'Pas dans les circulaires en cours' + (magasinSaisie ? ' de ' + magasinSaisie : '') + '. « Ajouter » le met quand même dans la liste.'));
       return;
     }
-    suggestions.append(h('p', { class: 'petit' }, 'Dans les circulaires (touche pour ajouter ce produit) :'),
-      ...trouves.map((r, i) => ligneRabais(r, { meilleur: i === 0 && meilleurComparable(trouves), apres: () => { saisie = ''; } })));
+    suggestions.append(h('p', { class: 'petit' }, tous.length + ' résultat' + (tous.length > 1 ? 's' : '') + ' dans les circulaires (touche pour ajouter ce produit) :'),
+      ...trouves.map((r, i) => ligneRabais(r, { meilleur: i === 0 && meilleurComparable(tous), apres: () => { saisie = ''; } })),
+      tous.length > trouves.length ? h('button', { class: 'secondaire large voir-autres', onclick: () => { toutVoir = true; majSuggestions(); } },
+        'Voir ' + (tous.length - trouves.length > 1 ? 'les ' + (tous.length - trouves.length) + ' autres' : 'l\'autre') + ' ▾') : null);
   };
   const champ = h('input', { id: 'champ-ajout', type: 'text', value: saisie, placeholder: 'Ajouter un article (ex. beurre)',
     autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'Article à ajouter',
-    oninput: e => { saisie = e.target.value; majSuggestions(); } });
-  const choix = h('select', { 'aria-label': 'Épicerie', onchange: e => { magasinSaisie = e.target.value; majSuggestions(); } },
+    oninput: e => { saisie = e.target.value; toutVoir = false; majSuggestions(); } });
+  const choix = h('select', { 'aria-label': 'Épicerie', onchange: e => { magasinSaisie = e.target.value; toutVoir = false; majSuggestions(); } },
     h('option', { value: '' }, 'N\'importe quelle épicerie'),
     magasinsActifs().map(m => h('option', { value: m }, m)));
   choix.value = magasinSaisie;

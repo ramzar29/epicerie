@@ -653,3 +653,6 @@ body { overflow-x: clip; } /* clip : pas de zone de défilement, la barre du hau
 .ligne-foyer { display: flex; align-items: center; gap: 6px; border: 1px solid var(--ligne); border-radius: 12px; padding: 6px 6px 6px 12px; }
 .texte-foyer { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .ligne-foyer > .secondaire { min-height: 36px; padding: 4px 12px; }
+/* 0.18.2 : avec le 📰 dans la case, un long prix (« Prix membres 6,99 $ ») passe à la ligne au lieu d'écraser le nom */
+.ligne-rabais-cadre .ligne-rabais-prix { white-space: normal; max-width: 30%; text-align: right; }
+.ligne-rabais-cadre .ligne-rabais-texte { min-width: 96px; }
