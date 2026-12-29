@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.16.5';
+const VERSION_APP = 'Ma Popote · v0.17.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -32,6 +32,8 @@ let recetteId = null;      // recette ouverte (onglet Recettes)
 let portionsVues = null;   // portions affichées de la recette ouverte (null = celles de la recette ; jamais enregistré)
 let rechercheRecette = ''; // onglet Recettes : recherche (nom ou ingrédient)
 let categorieFiltre = '';  // onglet Recettes : catégorie choisie ('' = toutes)
+let motsClesChoisis = new Set(); // onglet Recettes : mots clés touchés (noms) ; plusieurs = l'un OU l'autre (0.17.0)
+let motCleEdite = null;    // Réglages : mot clé en cours de modification (index) ou 'nouveau'
 let brouillon = null;      // fenêtre 'recette' : recette en cours de modification (copie)
 let ajoutRecette = null;   // fenêtre 'ajout-recette' : { recette, portions, lignes: [{ nom, quantite, coche, existant }] }
 let photoRecette = null;   // fenêtre 'photo-recette' : { etape: 'choix' | 'lecture' | 'resultat', moteur, lignes (toutes les photos), nbPhotos }
@@ -94,6 +96,8 @@ function messageErreur(e) {
   if (m === 'jeton-invalide') return 'Code d\'accès refusé : redemande le lien d\'invitation.';
   if (m === 'article-introuvable') return 'Cet article a déjà été retiré.';
   if (m === 'code-postal-invalide') return 'Code postal non reconnu (ex. J5T 0C3).';
+  if (m === 'mots-cles-trop-longs') return 'Trop de mots clés : enlève-en quelques-uns.';
+  if (m === 'mots-cles-invalides') return 'Mots clés non enregistrés.';
   if (m === 'nom-manquant') return 'Écris le nom de l\'article.';
   if (m === 'nom-recette-manquant') return 'Écris le nom de la recette.';
   if (m === 'recette-introuvable') return 'Cette recette a été supprimée.';
@@ -424,10 +428,16 @@ function bandeauAVenir(aFaire) {
   const moinsChers = aFaire.filter(x => x.o.moinsCherVenir);
   const noms = [...new Set(venir.map(c => c.magasin))].join(', ');
   const debut = jourCourt(venir.map(c => c.debut).sort()[0]);
+  // Repliable (0.17.0) : le choix reste sur ce téléphone.
+  const replie = localStorage.getItem('epicerie.venirReplie') === '1';
+  const basculer = () => { localStorage.setItem('epicerie.venirReplie', replie ? '0' : '1'); afficher(); };
+  const titre = moinsChers.length
+    ? '🔔 ' + moinsChers.length + (moinsChers.length > 1 ? ' articles moins chers' : ' article moins cher') + (replie ? ' à venir' : ' dans les circulaires à venir')
+    : '📰 Nouvelles circulaires à venir';
+  if (replie) return h('section', { class: 'bandeau-venir replie' },
+    h('button', { class: 'titre-venir', 'aria-expanded': 'false', onclick: basculer }, h('strong', {}, titre), h('span', { class: 'chevron', 'aria-hidden': 'true' }, '▸')));
   return h('section', { class: 'bandeau-venir' },
-    h('strong', {}, moinsChers.length
-      ? '🔔 ' + moinsChers.length + (moinsChers.length > 1 ? ' articles moins chers' : ' article moins cher') + ' dans les circulaires à venir'
-      : '📰 Nouvelles circulaires à venir'),
+    h('button', { class: 'titre-venir', 'aria-expanded': 'true', onclick: basculer }, h('strong', {}, titre), h('span', { class: 'chevron', 'aria-hidden': 'true' }, '▾')),
     h('p', { class: 'petit' }, noms + ' · dès ' + debut),
     moinsChers.map(({ a, o }) => h('div', { class: 'ligne-venir-cadre' },
       h('button', { class: 'ligne-venir', onclick: () => { detailId = a.id; afficher(); } },
@@ -586,15 +596,14 @@ function ecranCirculaires() {
       ...trouves.slice(0, 80).map((r, i) => ligneRabais(r, { meilleur: i === 0 && meilleurComparable(trouves) })));
   };
   majResultats();
-  const segment = (cle, texte, n) => h('button', { class: 'puce' + (quand === cle ? ' active' : ''), onclick: () => { quand = cle; afficher(); } },
-    texte + ' (' + n + ')');
+  const segment = (cle, texte) => h('button', { class: 'puce' + (quand === cle ? ' active' : ''), onclick: () => { quand = cle; afficher(); } }, texte);
   return h('div', {},
     entete('Circulaires'),
     h('main', { class: 'principal-contenu' },
       bandeauOccupe(),
       h('input', { id: 'champ-recherche', type: 'search', value: texteRecherche, placeholder: 'Chercher dans les circulaires (ex. café)',
         autocomplete: 'off', 'aria-label': 'Chercher dans les circulaires', oninput: e => { texteRecherche = e.target.value; majResultats(); } }),
-      h('div', { class: 'puces' }, segment('cours', 'En cours', enCours.length), segment('venir', 'À venir', aVenir.length)),
+      h('div', { class: 'puces' }, segment('cours', 'En cours'), segment('venir', 'À venir')),
       donnees.erreurLecture ? h('p', { class: 'alerte douce' }, 'Dernière lecture des circulaires en erreur : ' + donnees.erreurLecture) : null,
       resultats));
 }
@@ -866,7 +875,7 @@ function carteRabais(r, changement) {
 
 function ecranReglages() {
   const cleIA = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Clé Gemini', 'aria-label': 'Clé Gemini', spellcheck: 'false' });
-  const fermer = () => { fenetre = null; afficher(); };
+  const fermer = () => { fenetre = null; motCleEdite = null; afficher(); };
   const code = h('input', { type: 'text', value: donnees.codePostal ? donnees.codePostal.replace(/^(...)(...)$/, '$1 $2') : '',
     maxlength: 7, autocomplete: 'postal-code', 'aria-label': 'Code postal', style: 'text-transform:uppercase' });
   const tous = [...(donnees.magasins || [])].sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
@@ -898,6 +907,7 @@ function ecranReglages() {
           ? h('button', { class: 'secondaire', disabled: !!occupe, onclick: () => changerCleIA('') }, 'Enlever la clé')
           : h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCleIA(cleIA.value); } },
             cleIA, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))),
+      reglageMotsCles(),
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Épiceries'), h('div', { class: 'petit' }, 'Cochées = leurs circulaires sont lues et comparées. Les autres épiceries trouvées dans ta région sont ajoutées ici automatiquement, décochées.')),
         tous.length ? h('div', { class: 'liste-magasins' }, tous.map(m => h('label', { class: 'ligne-magasin' },
@@ -932,6 +942,47 @@ function ecranReglages() {
         } }, 'Déconnecter')),
       h('p', { class: 'pied' }, NOM_APP),
       h('p', { class: 'pied' }, VERSION_APP + (apkInstalle ? ' · Android ' + apkInstalle : '') + ' · circulaires : Flipp')));
+}
+
+/** Réglages → 🏷️ Mots clés des recettes (0.17.0) : ajouter, modifier, supprimer ; partagés (feuille Google). */
+function reglageMotsCles() {
+  const liste = motsClesRecettes();
+  const ligne = (mc, i) => motCleEdite === i ? formulaireMotCle(mc, i) : h('div', { class: 'ligne-mot-cle' },
+    h('button', { class: 'texte-mot-cle', 'aria-label': 'Modifier ' + mc.nom, onclick: () => { motCleEdite = i; afficher(); } },
+      h('strong', {}, (mc.emoji ? mc.emoji + ' ' : '') + mc.nom),
+      (mc.mots || []).length ? h('span', { class: 'petit' }, mc.mots.join(', ')) : null),
+    h('button', { class: 'icone', 'aria-label': 'Supprimer ' + mc.nom, disabled: !!occupe,
+      onclick: () => enregistrerMotsCles(liste.filter((_, k) => k !== i)) }, '🗑️'));
+  return h('div', { class: 'ligne-reglage empile' },
+    h('div', {}, h('strong', {}, '🏷️ Mots clés des recettes'),
+      h('div', { class: 'petit' }, 'Boutons sous la recherche des recettes (communs à la famille). « Autres mots » sont trouvés aussi, ex. saumon, morue pour Poisson. Touche un mot clé pour le modifier.')),
+    h('div', { class: 'liste-mots-cles' }, liste.map(ligne)),
+    motCleEdite === 'nouveau' ? formulaireMotCle({ nom: '', emoji: '', mots: [] }, 'nouveau')
+      : h('button', { class: 'secondaire', disabled: !!occupe, onclick: () => { motCleEdite = 'nouveau'; afficher(); } }, '＋ Ajouter un mot clé'));
+}
+
+function formulaireMotCle(mc, i) {
+  const emoji = h('input', { type: 'text', value: mc.emoji || '', placeholder: '🍝', maxlength: 8, class: 'champ-emoji', 'aria-label': 'Emoji (facultatif)' });
+  const nom = h('input', { type: 'text', value: mc.nom || '', placeholder: 'Nom (ex. Pâtes)', maxlength: 40, 'aria-label': 'Nom du mot clé' });
+  const autres = h('input', { type: 'text', value: (mc.mots || []).join(', '), placeholder: 'Autres mots (ex. spaghetti, penne)', 'aria-label': 'Autres mots à chercher (facultatif)' });
+  return h('form', { class: 'form-mot-cle', onsubmit: async e => {
+    e.preventDefault();
+    const n = nom.value.trim();
+    if (!n) { toast('Écris le nom du mot clé.'); return; }
+    const liste = [...motsClesRecettes()];
+    if (liste.some((x, k) => k !== i && normaliser(x.nom) === normaliser(n))) { toast('Ce mot clé existe déjà.'); return; }
+    const nouveau = { nom: n, emoji: emoji.value.trim(), mots: autres.value.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean) };
+    if (i === 'nouveau') liste.push(nouveau); else liste[i] = nouveau;
+    if (await enregistrerMotsCles(liste)) { motCleEdite = null; afficher(); }
+  } },
+    h('div', { class: 'deux-champs' }, emoji, nom), autres,
+    h('div', { class: 'deux-boutons' },
+      h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'),
+      h('button', { type: 'button', class: 'secondaire', onclick: () => { motCleEdite = null; afficher(); } }, 'Annuler')));
+}
+
+async function enregistrerMotsCles(liste) {
+  return action('motsCles', { motsCles: liste }, rep => { donnees.motsCles = rep.motsCles; });
 }
 
 async function inviter() {
@@ -1090,6 +1141,48 @@ function categoriesConnues() {
   const autres = [...new Set((donnees.recettes || []).map(r => String(r.categorie || '').trim()).filter(c => c && !CATEGORIES.includes(c)))];
   return [...CATEGORIES, ...autres.sort((a, b) => a.localeCompare(b, 'fr'))];
 }
+// Mots clés des recettes (0.17.0) : boutons sous la recherche ; modifiables dans Réglages (partagés, feuille Google).
+const MOTS_CLES_DEPART = [
+  { nom: 'Poulet', emoji: '🐔', mots: [] },
+  { nom: 'Bœuf', emoji: '🐄', mots: ['steak', 'bifteck'] },
+  { nom: 'Porc', emoji: '🐖', mots: ['bacon', 'jambon', 'saucisse'] },
+  { nom: 'Poisson', emoji: '🐟', mots: ['saumon', 'morue', 'tilapia', 'thon', 'aiglefin', 'truite'] },
+  { nom: 'Fruits de mer', emoji: '🦐', mots: ['crevette', 'pétoncle', 'homard', 'moule'] }
+];
+const motsClesRecettes = () => Array.isArray(donnees.motsCles) ? donnees.motsCles : MOTS_CLES_DEPART;
+/** Lignes d'ingrédients d'une recette trouvées par un mot clé (son nom ou ses autres mots), ou null si rien (ni dans le nom). */
+function trouverMotCle(r, mc) {
+  const termes = [mc.nom, ...(mc.mots || [])].map(t => mots(t)).filter(m => m.length);
+  const lignes = lireIngredients(r.ingredients).filter(i => termes.some(m => correspond(m, indexer(i.v === null ? i.texte : i.nom))));
+  if (lignes.length) return lignes;
+  return termes.some(m => correspond(m, indexer(r.nom))) ? [] : null;
+}
+
+/** Appui long (0,5 s) sur une carte de recette : bulle avec le nom complet, sans ouvrir la recette (0.17.0). */
+function avecNomComplet(bouton, nom) {
+  let minuterie = null, bulle = null, montre = false, x = 0, y = 0;
+  const cacher = () => { clearTimeout(minuterie); minuterie = null; if (bulle) { bulle.remove(); bulle = null; } };
+  bouton.addEventListener('pointerdown', e => {
+    cacher(); montre = false; x = e.clientX; y = e.clientY;
+    minuterie = setTimeout(() => {
+      minuterie = null; montre = true;
+      const r = bouton.getBoundingClientRect();
+      bulle = h('div', { class: 'bulle-nom', role: 'tooltip' }, nom);
+      document.body.append(bulle);
+      bulle.style.left = Math.max(8, Math.min(innerWidth - bulle.offsetWidth - 8, r.left + 12)) + 'px';
+      const haut = r.top - bulle.offsetHeight - 8;
+      bulle.style.top = (haut > 8 ? haut : r.bottom + 8) + 'px';
+      if (navigator.vibrate) navigator.vibrate(15);
+    }, 500);
+  });
+  bouton.addEventListener('pointermove', e => { if (minuterie && Math.hypot(e.clientX - x, e.clientY - y) > 10) cacher(); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) bouton.addEventListener(t, cacher);
+  // Après un appui long, lever le doigt n'ouvre pas la recette.
+  bouton.addEventListener('click', e => { if (montre) { montre = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  bouton.addEventListener('contextmenu', e => e.preventDefault());
+  return bouton;
+}
+
 const nbEtoiles = r => Math.max(0, Math.min(5, Math.round(Number(r.etoiles) || 0)));
 const triRecettesChoisi = () => localStorage.getItem('epicerie.triRecettes') === 'etoiles' ? 'etoiles' : 'nom';
 /** Étoiles en lecture seule (carte de la liste des recettes). */
@@ -1102,7 +1195,10 @@ function ecranRecettes() {
   const sansCategorie = toutes.some(r => !r.categorie);
   if (categorieFiltre && categorieFiltre !== '-' && !utilisees.includes(categorieFiltre)) categorieFiltre = '';
   const tri = triRecettesChoisi();
-  const resultats = h('div', {});
+  const resultats = h('div', { class: 'liste-recettes' });
+  // Mots clés montrés : seulement ceux qui trouvent au moins une recette.
+  const motsCles = motsClesRecettes().filter(mc => toutes.some(r => trouverMotCle(r, mc)));
+  for (const n of [...motsClesChoisis]) if (!motsCles.some(mc => mc.nom === n)) motsClesChoisis.delete(n);
   const majResultats = () => {
     const m = mots(rechercheRecette);
     let l = toutes.filter(r => !categorieFiltre || (categorieFiltre === '-' ? !r.categorie : r.categorie === categorieFiltre));
@@ -1115,17 +1211,30 @@ function ecranRecettes() {
         return lignes.length || correspond(m, indexer(r.nom));
       });
     }
+    // Mots clés touchés : la recette en contient au moins un (l'un OU l'autre).
+    const choisis = motsCles.filter(mc => motsClesChoisis.has(mc.nom));
+    if (choisis.length) {
+      l = l.filter(r => {
+        const lignes = choisis.map(mc => trouverMotCle(r, mc)).filter(Boolean);
+        if (!lignes.length) return false;
+        const vues = [...(trouvees.get(r.id) || []), ...lignes.flat()];
+        if (vues.length) trouvees.set(r.id, [...new Set(vues)]);
+        return true;
+      });
+    }
     l.sort((a, b) => (tri === 'etoiles' ? nbEtoiles(b) - nbEtoiles(a) : 0) || a.nom.localeCompare(b.nom, 'fr'));
-    resultats.replaceChildren(...(l.length ? l.map(r => h('button', { class: 'carte carte-circulaire', onclick: () => ouvrirRecette(r.id) },
+    resultats.replaceChildren(...(l.length ? l.map(r => avecNomComplet(h('button', { class: 'carte carte-circulaire', onclick: () => ouvrirRecette(r.id) },
       r.photo ? imagePhoto(r.photo, 'v', { class: 'logo-recette photo', alt: '' }) : h('span', { class: 'logo-recette', 'aria-hidden': 'true' }, '🍲'),
       h('span', { class: 'carte-texte' },
         h('span', { class: 'nom-recette' }, h('span', { class: 'nom-article' }, r.nom), etoilesCarte(r)),
         [r.categorie, resumeRecette(r)].filter(Boolean).length ? h('span', { class: 'petit' }, [r.categorie, resumeRecette(r)].filter(Boolean).join(' · ')) : null,
         trouvees.has(r.id) ? h('span', { class: 'petit contient' }, 'contient : ' + trouvees.get(r.id).slice(0, 3).map(i => i.texte).join(' · ')) : null),
-      h('span', { class: 'fleche' }, '›')))
+      h('span', { class: 'fleche' }, '›')), r.nom))
       : [h('p', { class: 'vide' }, !toutes.length
         ? 'Aucune recette pour l\'instant. Touche « Nouvelle recette » pour écrire la première : ingrédients et instructions.'
-        : m.length ? 'Aucune recette avec « ' + rechercheRecette + ' »' + (categorieFiltre ? ' dans cette catégorie.' : '.') : 'Aucune recette dans cette catégorie.')]));
+        : m.length ? 'Aucune recette avec « ' + rechercheRecette + ' »' + (choisis.length ? ' et ces mots clés' : '') + (categorieFiltre ? ' dans cette catégorie.' : '.')
+          : choisis.length ? 'Aucune recette avec ' + (choisis.length > 1 ? 'ces mots clés' : 'ce mot clé') + (categorieFiltre ? ' dans cette catégorie.' : '.')
+          : 'Aucune recette dans cette catégorie.')]));
   };
   majResultats();
   const puce = (valeur, texte) => h('button', { class: 'puce' + (categorieFiltre === valeur ? ' active' : ''), 'aria-pressed': String(categorieFiltre === valeur),
@@ -1138,15 +1247,19 @@ function ecranRecettes() {
     h('main', { class: 'principal-contenu' },
       semaine.length ? h('section', { class: 'semaine', 'aria-label': 'Repas de la semaine' },
         h('h2', {}, '📅 Repas de la semaine ', h('span', { class: 'nb' }, '(' + semaine.length + ')')),
-        semaine.map(r => h('div', { class: 'carte carte-circulaire carte-semaine' },
-          h('button', { class: 'ouvrir-semaine', onclick: () => ouvrirRecette(r.id) },
+        h('div', { class: 'liste-recettes' }, semaine.map(r => h('div', { class: 'carte carte-circulaire carte-semaine' },
+          avecNomComplet(h('button', { class: 'ouvrir-semaine', onclick: () => ouvrirRecette(r.id) },
             r.photo ? imagePhoto(r.photo, 'v', { class: 'logo-recette photo', alt: '' }) : h('span', { class: 'logo-recette', 'aria-hidden': 'true' }, '🍲'),
             h('span', { class: 'carte-texte' }, h('span', { class: 'nom-recette' }, h('span', { class: 'nom-article' }, r.nom)),
-              resumeRecette(r) ? h('span', { class: 'petit' }, resumeRecette(r)) : null)),
-          h('button', { class: 'bouton-fait', 'aria-label': 'Fait : enlever ' + r.nom + ' de la semaine', onclick: () => mettreSemaine(r, false) }, '✓ Fait')))) : null,
+              resumeRecette(r) ? h('span', { class: 'petit' }, resumeRecette(r)) : null)), r.nom),
+          h('button', { class: 'bouton-fait', 'aria-label': 'Fait : enlever ' + r.nom + ' de la semaine', onclick: () => mettreSemaine(r, false) }, '✓ Fait'))))) : null,
       h('button', { class: 'principal large', onclick: () => { fenetre = 'nouvelle-recette'; afficher(); } }, '＋ Nouvelle recette'),
       toutes.length ? h('input', { id: 'champ-recette', type: 'search', value: rechercheRecette, placeholder: 'Chercher un ingrédient ou une recette (ex. bœuf)',
         autocomplete: 'off', 'aria-label': 'Chercher un ingrédient ou une recette', oninput: e => { rechercheRecette = e.target.value; majResultats(); } }) : null,
+      motsCles.length ? h('div', { class: 'puces defile mots-cles' }, motsCles.map(mc => h('button', {
+        class: 'puce' + (motsClesChoisis.has(mc.nom) ? ' active' : ''), 'aria-pressed': String(motsClesChoisis.has(mc.nom)),
+        onclick: () => { if (motsClesChoisis.has(mc.nom)) motsClesChoisis.delete(mc.nom); else motsClesChoisis.add(mc.nom); afficher(); }
+      }, (mc.emoji ? mc.emoji + ' ' : '') + mc.nom))) : null,
       utilisees.length ? h('div', { class: 'puces defile' }, puce('', 'Toutes (' + toutes.length + ')'),
         utilisees.map(c => puce(c, c + ' (' + toutes.filter(r => r.categorie === c).length + ')')),
         sansCategorie ? puce('-', 'Sans catégorie') : null) : null,
