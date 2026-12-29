@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.17.0';
+const VERSION_APP = 'Ma Popote · v0.18.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -34,6 +34,8 @@ let rechercheRecette = ''; // onglet Recettes : recherche (nom ou ingrédient)
 let categorieFiltre = '';  // onglet Recettes : catégorie choisie ('' = toutes)
 let motsClesChoisis = new Set(); // onglet Recettes : mots clés touchés (noms) ; plusieurs = l'un OU l'autre (0.17.0)
 let motCleEdite = null;    // Réglages : mot clé en cours de modification (index) ou 'nouveau'
+let nouveauFoyer = false;  // Réglages : formulaire « ＋ Nouveau foyer » ouvert (0.18.0)
+let qrFoyer = null;        // code QR d'invitation d'un autre foyer : { nom, jeton } (null = ce foyer)
 let brouillon = null;      // fenêtre 'recette' : recette en cours de modification (copie)
 let ajoutRecette = null;   // fenêtre 'ajout-recette' : { recette, portions, lignes: [{ nom, quantite, coche, existant }] }
 let photoRecette = null;   // fenêtre 'photo-recette' : { etape: 'choix' | 'lecture' | 'resultat', moteur, lignes (toutes les photos), nbPhotos }
@@ -97,6 +99,8 @@ function messageErreur(e) {
   if (m === 'article-introuvable') return 'Cet article a déjà été retiré.';
   if (m === 'code-postal-invalide') return 'Code postal non reconnu (ex. J5T 0C3).';
   if (m === 'mots-cles-trop-longs') return 'Trop de mots clés : enlève-en quelques-uns.';
+  if (m === 'nom-foyer-manquant') return 'Écris le nom du foyer.';
+  if (m === 'reserve-principal') return 'Ce réglage est seulement sur le téléphone du foyer principal.';
   if (m === 'mots-cles-invalides') return 'Mots clés non enregistrés.';
   if (m === 'nom-manquant') return 'Écris le nom de l\'article.';
   if (m === 'nom-recette-manquant') return 'Écris le nom de la recette.';
@@ -207,7 +211,7 @@ function afficher() {
     else racine.append(onglet === 'liste' ? ecranListe() : onglet === 'recettes' ? ecranRecettes() : ecranCirculaires(), navigation());
     if (detailId && articleOuvert()) racine.append(ecranArticle());
     if (fenetre === 'reglages') racine.append(ecranReglages());
-    if (fenetre === 'qr') racine.append(ecranQR(lienInvitation()));
+    if (fenetre === 'qr') racine.append(ecranQR(qrFoyer ? lienInvitation(qrFoyer.jeton) : lienInvitation(), qrFoyer && qrFoyer.nom));
     if (fenetre === 'photo' && photo) racine.append(ecranPhoto());
     if (fenetre === 'recette' && brouillon) racine.append(ecranModifierRecette());
     if (fenetre === 'ajout-recette' && ajoutRecette) racine.append(ecranAjoutRecette());
@@ -524,7 +528,14 @@ function voirDansCirculaire(r) {
 }
 
 /** Une ligne « article de circulaire » : image, nom, épicerie, prix ; toucher l'ajoute à la liste. */
-function ligneRabais(r, { meilleur = false, apres = null } = {}) {
+/** Article d'une circulaire trouvé (recherche, suggestions, fiche) : toucher = ajouter ; 📰 = le voir dans la circulaire (0.18.0). */
+function ligneRabais(r, options = {}) {
+  return h('div', { class: 'ligne-rabais-cadre' }, boutonRabais(r, options),
+    h('button', { class: 'bouton-circulaire', 'aria-label': 'Voir ' + r.titre + ' dans la circulaire ' + r.magasin,
+      title: 'Voir dans la circulaire', onclick: () => voirDansCirculaire(r) }, '📰'));
+}
+
+function boutonRabais(r, { meilleur = false, apres = null } = {}) {
   const dejaLa = donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
   return h('button', { class: 'ligne-rabais' + (dejaLa ? ' deja' : ''), onclick: () => { ajouterRabais(r); if (apres) apres(); } },
     imageSure(r.image) ? h('img', { src: r.image, alt: '', loading: 'lazy' }) : h('span', { class: 'sans-image' }, '🛒'),
@@ -875,7 +886,8 @@ function carteRabais(r, changement) {
 
 function ecranReglages() {
   const cleIA = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Clé Gemini', 'aria-label': 'Clé Gemini', spellcheck: 'false' });
-  const fermer = () => { fenetre = null; motCleEdite = null; afficher(); };
+  const fermer = () => { fenetre = null; motCleEdite = null; nouveauFoyer = false; afficher(); };
+  const principal = estPrincipal();
   const code = h('input', { type: 'text', value: donnees.codePostal ? donnees.codePostal.replace(/^(...)(...)$/, '$1 $2') : '',
     maxlength: 7, autocomplete: 'postal-code', 'aria-label': 'Code postal', style: 'text-transform:uppercase' });
   const tous = [...(donnees.magasins || [])].sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
@@ -886,7 +898,7 @@ function ecranReglages() {
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
       bandeauOccupe(),
       h('div', { class: 'ligne-reglage' },
-        h('div', {}, h('strong', {}, 'Prénom'), h('div', { class: 'petit' }, config.moi)),
+        h('div', {}, h('strong', {}, 'Prénom'), h('div', { class: 'petit' }, config.moi + (!principal && donnees.foyer.nom ? ' · foyer ' + donnees.foyer.nom : ''))),
         h('button', { class: 'secondaire', onclick: () => { config.moi = null; fenetre = null; afficher(); } }, 'Changer')),
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Couleur des articles choisis'),
@@ -895,10 +907,10 @@ function ecranReglages() {
           class: 'choix-couleur' + (couleurChoisie() === val ? ' active' : ''), style: `--c:${val}`, 'aria-label': nom, 'aria-pressed': String(couleurChoisie() === val),
           onclick: () => { ecrireCouleur(val); afficher(); } }, h('span', {}), nom)))),
       h('div', { class: 'ligne-reglage empile' },
-        h('div', {}, h('strong', {}, 'Code postal'), h('div', { class: 'petit' }, 'Pour trouver les circulaires de ta région (commun à toute la famille).')),
+        h('div', {}, h('strong', {}, 'Code postal'), h('div', { class: 'petit' }, 'Pour trouver les circulaires de ta région (commun à ton foyer).')),
         h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCodePostal(code.value); } },
           code, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))),
-      h('div', { class: 'ligne-reglage empile' },
+      principal ? h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, '✨ Lecture des recettes par l\'IA'),
           h('div', { class: 'petit' }, donnees.ia
             ? 'Active : les photos de recettes sont lues par Google Gemini Flash (clé gratuite, commune à la famille). Si l\'IA ne répond pas, le téléphone lit la photo lui-même.'
@@ -906,7 +918,7 @@ function ecranReglages() {
         donnees.ia
           ? h('button', { class: 'secondaire', disabled: !!occupe, onclick: () => changerCleIA('') }, 'Enlever la clé')
           : h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCleIA(cleIA.value); } },
-            cleIA, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))),
+            cleIA, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))) : null,
       reglageMotsCles(),
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Épiceries'), h('div', { class: 'petit' }, 'Cochées = leurs circulaires sont lues et comparées. Les autres épiceries trouvées dans ta région sont ajoutées ici automatiquement, décochées.')),
@@ -923,8 +935,9 @@ function ecranReglages() {
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Inviter quelqu\'un'), h('div', { class: 'petit' }, 'Même liste d\'épicerie, partagée.')),
         h('div', { class: 'deux-boutons' },
-          h('button', { class: 'principal', onclick: inviter }, 'Partager le lien'),
-          h('button', { class: 'secondaire', onclick: () => { fenetre = 'qr'; afficher(); } }, 'Code QR'))),
+          h('button', { class: 'principal', onclick: () => inviter() }, 'Partager le lien'),
+          h('button', { class: 'secondaire', onclick: () => { qrFoyer = null; fenetre = 'qr'; afficher(); } }, 'Code QR'))),
+      principal ? reglageFoyers() : null,
       apkNouveau ? h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, '⬆️ Nouvelle version de l\'app'), h('div', { class: 'petit' }, 'Version ' + apkNouveau.version + ' (installée : ' + apkInstalle + ').')),
         h('a', { class: 'principal', href: LIEN_APK }, 'Installer')) : null,
@@ -985,9 +998,44 @@ async function enregistrerMotsCles(liste) {
   return action('motsCles', { motsCles: liste }, rep => { donnees.motsCles = rep.motsCles; });
 }
 
-async function inviter() {
-  const lien = lienInvitation();
-  const texte = 'Rejoins notre liste d\'épicerie et nos recettes : ouvre ce lien sur ton téléphone (il installe l\'app Ma Popote) :';
+const estPrincipal = () => !donnees.foyer || donnees.foyer.principal !== false;
+
+/** Réglages → 🏠 Foyers (0.18.0, foyer principal seulement) : d'autres familles, chacune avec sa liste et ses circulaires. */
+function reglageFoyers() {
+  const foyers = donnees.foyers || [];
+  const nom = h('input', { type: 'text', placeholder: 'Nom (ex. Julie)', maxlength: 40, 'aria-label': 'Nom du foyer' });
+  const code = h('input', { type: 'text', placeholder: 'Code postal (ex. J4B 1A1)', maxlength: 7, autocomplete: 'off', 'aria-label': 'Code postal du foyer', style: 'text-transform:uppercase' });
+  return h('div', { class: 'ligne-reglage empile' },
+    h('div', {}, h('strong', {}, '🏠 Autres foyers'),
+      h('div', { class: 'petit' }, 'Une autre famille avec sa propre liste, ses recettes et les circulaires de son code postal. Vous ne voyez pas ses données dans l\'app, et elle ne voit pas les vôtres.')),
+    foyers.length ? h('div', { class: 'liste-mots-cles' }, foyers.map(f => h('div', { class: 'ligne-foyer' },
+      h('div', { class: 'texte-foyer' }, h('strong', {}, f.nom), h('span', { class: 'petit' }, f.codePostal.replace(/^(...)(...)$/, '$1 $2'))),
+      h('button', { class: 'secondaire', onclick: () => inviter(f) }, 'Lien'),
+      h('button', { class: 'secondaire', onclick: () => { qrFoyer = { nom: f.nom, jeton: f.jeton }; fenetre = 'qr'; afficher(); } }, 'QR'),
+      h('button', { class: 'icone', 'aria-label': 'Supprimer le foyer ' + f.nom, disabled: !!occupe, onclick: () => {
+        if (!confirm('Supprimer le foyer « ' + f.nom + ' » ? Son accès est coupé et sa liste et ses recettes sont effacées.')) return;
+        relecture('Suppression du foyer ' + f.nom + '…', 'supprimerFoyer', { id: f.id });
+      } }, '🗑️')))) : null,
+    nouveauFoyer ? h('form', { class: 'form-mot-cle', onsubmit: e => {
+      e.preventDefault();
+      const n = nom.value.trim(), c = code.value.toUpperCase().replace(/\s+/g, '');
+      if (!n) { toast('Écris le nom du foyer.'); return; }
+      if (!/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(c)) { toast('Code postal non reconnu (ex. J4B 1A1).'); return; }
+      nouveauFoyer = false;
+      relecture('Création du foyer ' + n + ' et lecture de ses circulaires… (quelques minutes)', 'creerFoyer', { nom: n, codePostal: c });
+    } }, nom, code,
+      h('div', { class: 'deux-boutons' },
+        h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Créer'),
+        h('button', { type: 'button', class: 'secondaire', onclick: () => { nouveauFoyer = false; afficher(); } }, 'Annuler')))
+      : h('button', { class: 'secondaire', disabled: !!occupe, onclick: () => { nouveauFoyer = true; afficher(); } }, '＋ Nouveau foyer'));
+}
+
+/** Partager le lien d'invitation de ce foyer, ou d'un autre foyer (f = { nom, jeton }). */
+async function inviter(f = null) {
+  const lien = f ? lienInvitation(f.jeton) : lienInvitation();
+  const texte = f
+    ? 'Voici ta propre liste d\'épicerie et tes recettes : ouvre ce lien sur ton téléphone (il installe l\'app Ma Popote) :'
+    : 'Rejoins notre liste d\'épicerie et nos recettes : ouvre ce lien sur ton téléphone (il installe l\'app Ma Popote) :';
   try {
     if (navigator.share) await navigator.share({ title: NOM_APP, text: texte, url: lien });
     else { await navigator.clipboard.writeText(lien); toast('Lien copié ✓'); }
@@ -1002,7 +1050,7 @@ async function installer() {
   afficher();
 }
 
-function ecranQR(lien) {
+function ecranQR(lien, nomFoyer = '') {
   const fermer = () => { fenetre = 'reglages'; afficher(); };
   const qr = qrcode(0, 'M');
   qr.addData(lien, 'Byte');
@@ -1021,11 +1069,11 @@ function ecranQR(lien) {
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille' },
       h('div', { class: 'feuille-entete' },
-        h('h2', {}, 'Code QR · Inviter'),
+        h('h2', {}, nomFoyer ? 'Code QR · Foyer ' + nomFoyer : 'Code QR · Inviter'),
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
       h('div', { class: 'zone-qr' }, toile),
       h('p', { class: 'petit' }, 'Avec l\'appareil photo de l\'autre téléphone, vise ce code puis touche le lien. Il s\'ouvre dans Chrome : ensuite « Ajouter à l\'écran d\'accueil ».'),
-      h('p', { class: 'petit' }, '🔒 Ce code donne accès à votre liste : ne le montre qu\'aux personnes de confiance.'),
+      h('p', { class: 'petit' }, nomFoyer ? '🔒 Ce code donne accès à la liste du foyer ' + nomFoyer + ' (pas à la vôtre).' : '🔒 Ce code donne accès à votre liste : ne le montre qu\'aux personnes de confiance.'),
       h('button', { class: 'secondaire', onclick: fermer }, 'Retour')));
 }
 

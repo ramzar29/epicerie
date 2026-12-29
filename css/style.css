@@ -639,3 +639,12 @@ body { overflow-x: clip; } /* clip : pas de zone de défilement, la barre du hau
 .titre-venir { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; min-height: 32px; }
 .titre-venir .chevron { flex: none; font-size: 18px; }
 .bandeau-venir.replie { padding-top: 8px; padding-bottom: 8px; }
+
+/* 0.18.0 : 📰 à droite d'un article trouvé (recherche, suggestions, fiche) */
+.ligne-rabais-cadre { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ligne-rabais-cadre > .ligne-rabais { flex: 1; min-width: 0; margin-bottom: 0; }
+.ligne-rabais-cadre > .bouton-circulaire { flex: none; }
+/* Réglages : autres foyers */
+.ligne-foyer { display: flex; align-items: center; gap: 6px; border: 1px solid var(--ligne); border-radius: 12px; padding: 6px 6px 6px 12px; }
+.texte-foyer { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ligne-foyer > .secondaire { min-height: 36px; padding: 4px 12px; }

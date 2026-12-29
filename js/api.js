@@ -60,7 +60,8 @@ export async function appeler(action, donnees = {}, api = config.api, jeton = co
 const encoder = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const adresseApp = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
-export function lienInvitation() { return adresseApp() + '#invite=' + encoder({ u: config.api, j: config.jeton }); }
+/** Lien d'invitation de ce foyer, ou d'un autre foyer avec son jeton (0.18.0). */
+export function lienInvitation(jeton = config.jeton) { return adresseApp() + '#invite=' + encoder({ u: config.api, j: jeton }); }
 
 export function lireInvitation(texte) {
   const m = String(texte || '').match(/invite=([A-Za-z0-9_-]+)/);
