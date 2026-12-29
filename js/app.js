@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.16.3';
+const VERSION_APP = 'Ma Popote · v0.16.4';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -429,12 +429,15 @@ function bandeauAVenir(aFaire) {
       ? '🔔 ' + moinsChers.length + (moinsChers.length > 1 ? ' articles moins chers' : ' article moins cher') + ' dans les circulaires à venir'
       : '📰 Nouvelles circulaires à venir'),
     h('p', { class: 'petit' }, noms + ' · dès ' + debut),
-    moinsChers.map(({ a, o }) => h('button', { class: 'ligne-venir', onclick: () => { detailId = a.id; afficher(); } },
-      h('span', {}, a.nom),
-      h('span', { class: 'variation baisse' }, textePrixCourt(o.moinsCherVenir) + ' · ' + o.moinsCherVenir.magasin),
-      h('span', { class: 'petit' }, o.reference
-        ? 'maintenant ' + textePrixCourt(o.reference) + ' chez ' + o.reference.magasin
-        : 'pas en rabais cette semaine'))),
+    moinsChers.map(({ a, o }) => h('div', { class: 'ligne-venir-cadre' },
+      h('button', { class: 'ligne-venir', onclick: () => { detailId = a.id; afficher(); } },
+        h('span', {}, a.nom),
+        h('span', { class: 'variation baisse' }, textePrixCourt(o.moinsCherVenir) + ' · ' + o.moinsCherVenir.magasin),
+        h('span', { class: 'petit' }, o.reference
+          ? 'maintenant ' + textePrixCourt(o.reference) + ' chez ' + o.reference.magasin
+          : 'pas en rabais cette semaine')),
+      // 📰 (0.16.4) : la circulaire à venir, ouverte à l'article.
+      boutonVenir(a, o.moinsCherVenir))),
     h('button', { class: 'lien', onclick: () => { onglet = 'circulaires'; quand = 'venir'; config.onglet = onglet; afficher(); } },
       'Voir les circulaires à venir →'));
 }
@@ -450,7 +453,9 @@ function ligneArticle(a, o) {
   if (a.magasin && o.meilleur && (!o.coursMagasin || moinsCher(o.meilleur, o.coursMagasin)) && o.meilleur.magasin !== a.magasin)
     etiquettes.push(h('span', { class: 'etiquette orange' }, 'Moins cher chez ' + o.meilleur.magasin + ' : ' + textePrixCourt(o.meilleur)));
   if (o.moinsCherVenir)
-    etiquettes.push(h('span', { class: 'variation baisse' }, '↓ ' + textePrixCourt(o.moinsCherVenir) + ' chez ' + o.moinsCherVenir.magasin + ' dès ' + jourCourt(o.moinsCherVenir.circulaire.debut)));
+    etiquettes.push(h('span', { class: 'variation baisse touchable', role: 'link', title: 'Voir dans la circulaire à venir',
+      onclick: e => { e.stopPropagation(); if (!a.temporaire) voirDansCirculaire(o.moinsCherVenir); } },
+      '↓ ' + textePrixCourt(o.moinsCherVenir) + ' chez ' + o.moinsCherVenir.magasin + ' dès ' + jourCourt(o.moinsCherVenir.circulaire.debut) + ' 📰'));
   return h('div', { class: 'ligne-article' + (a.coche ? ' coche' : '') + (a.temporaire ? ' attente' : '') },
     h('input', { type: 'checkbox', class: 'case', checked: a.coche, 'aria-label': 'Acheté : ' + a.nom, onchange: e => cocher(a, e.target.checked) }),
     h('button', { class: 'contenu-article', onclick: () => { if (!a.temporaire) { detailId = a.id; afficher(); } } },
@@ -470,10 +475,17 @@ function offreAVoir(a, o) {
 
 /** Bouton 📰 : ouvre la circulaire à la page de l'article (rien si aucun rabais). */
 function boutonCirculaire(a, o) {
-  const r = !a.temporaire && offreAVoir(a, o);
+  const r = !a.temporaire && (offreAVoir(a, o) || o.moinsCherVenir); // 0.16.4 : sinon la circulaire à venir
   if (!r) return null;
   return h('button', { class: 'bouton-circulaire', 'aria-label': 'Voir ' + a.nom + ' dans la circulaire ' + r.magasin,
     title: 'Voir dans la circulaire', onclick: () => voirDansCirculaire(r) }, '📰');
+}
+
+/** 📰 de l'encadré « à venir » (0.16.4). */
+function boutonVenir(a, r) {
+  if (!r || a.temporaire) return null;
+  return h('button', { class: 'bouton-circulaire', 'aria-label': 'Voir ' + a.nom + ' dans la circulaire à venir ' + r.magasin,
+    title: 'Voir dans la circulaire à venir', onclick: () => voirDansCirculaire(r) }, '📰');
 }
 
 /** Ouvre la circulaire de ce rabais sur sa page et fait clignoter l'article (si Flipp donne son emplacement). */
@@ -539,6 +551,8 @@ function ecranArticle() {
       h('p', { class: 'petit' }, 'Ajouté par ' + (a.ajoutePar || '?') + ' le ' + jourCourt(a.ajouteLe)),
       offreAVoir(a, o) ? h('button', { class: 'secondaire large', onclick: () => voirDansCirculaire(offreAVoir(a, o)) },
         '📰 Voir dans la circulaire (' + offreAVoir(a, o).magasin + ')') : null,
+      o.moinsCherVenir && o.moinsCherVenir !== offreAVoir(a, o) ? h('button', { class: 'secondaire large', onclick: () => voirDansCirculaire(o.moinsCherVenir) },
+        '📰 Voir dans la circulaire à venir (' + o.moinsCherVenir.magasin + ', dès ' + jourCourt(o.moinsCherVenir.circulaire.debut) + ')') : null,
       h('label', { class: 'etiquette-champ' }, 'Nom', nom),
       h('label', { class: 'etiquette-champ' }, 'Quantité', quantite),
       h('label', { class: 'etiquette-champ' }, 'Mots cherchés dans les circulaires', recherche),

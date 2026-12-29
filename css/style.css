@@ -301,10 +301,13 @@ input[type=search] {
   background: var(--baisse-pale); border: 1px solid var(--baisse);
 }
 .bandeau-venir p { margin: 0; }
+.ligne-venir-cadre { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ligne); }
 .ligne-venir {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; border: 0; border-top: 1px solid var(--ligne);
+  flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; border: 0;
   background: none; color: var(--texte); padding: 8px 0 2px; text-align: left; font-weight: 600;
 }
+.ligne-venir-cadre .bouton-circulaire { margin-top: 6px; }
+.variation.touchable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 
 /* Articles des circulaires (lignes) */
 .suggestions { display: grid; gap: 6px; margin-bottom: 4px; }
