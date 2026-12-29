@@ -641,8 +641,13 @@ body { overflow-x: clip; } /* clip : pas de zone de défilement, la barre du hau
 .bandeau-venir.replie { padding-top: 8px; padding-bottom: 8px; }
 
 /* 0.18.0 : 📰 à droite d'un article trouvé (recherche, suggestions, fiche) */
-.ligne-rabais-cadre { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.ligne-rabais-cadre > .ligne-rabais { flex: 1; min-width: 0; margin-bottom: 0; }
+/* 0.18.1 : le 📰 est dans la case blanche (la case = le cadre ; le bouton d'ajout est transparent) */
+.ligne-rabais-cadre {
+  display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding-right: 8px;
+  background: var(--surface); border: 1px solid var(--ligne); border-radius: 12px;
+}
+.ligne-rabais-cadre.deja { border-color: var(--accent); }
+.ligne-rabais-cadre > .ligne-rabais { flex: 1; min-width: 0; margin-bottom: 0; border: 0; background: transparent; }
 .ligne-rabais-cadre > .bouton-circulaire { flex: none; }
 /* Réglages : autres foyers */
 .ligne-foyer { display: flex; align-items: center; gap: 6px; border: 1px solid var(--ligne); border-radius: 12px; padding: 6px 6px 6px 12px; }

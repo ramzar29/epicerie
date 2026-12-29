@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.18.0';
+const VERSION_APP = 'Ma Popote · v0.18.1';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -530,7 +530,8 @@ function voirDansCirculaire(r) {
 /** Une ligne « article de circulaire » : image, nom, épicerie, prix ; toucher l'ajoute à la liste. */
 /** Article d'une circulaire trouvé (recherche, suggestions, fiche) : toucher = ajouter ; 📰 = le voir dans la circulaire (0.18.0). */
 function ligneRabais(r, options = {}) {
-  return h('div', { class: 'ligne-rabais-cadre' }, boutonRabais(r, options),
+  const dejaLa = donnees.liste.some(a => a.itemId === r.itemId && !a.coche);
+  return h('div', { class: 'ligne-rabais-cadre' + (dejaLa ? ' deja' : '') }, boutonRabais(r, options),
     h('button', { class: 'bouton-circulaire', 'aria-label': 'Voir ' + r.titre + ' dans la circulaire ' + r.magasin,
       title: 'Voir dans la circulaire', onclick: () => voirDansCirculaire(r) }, '📰'));
 }
