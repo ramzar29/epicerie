@@ -32,14 +32,24 @@ export const cacheRabais = {
   set(v) { ecrireLS('rabais', v); }
 };
 
-export async function appeler(action, donnees = {}, api = config.api, jeton = config.jeton) {
+export async function appeler(action, donnees = {}, api = config.api, jeton = config.jeton, delaiMs = 0) {
   if (!api || !jeton) throw new Error('non-configure');
-  const rep = await fetch(api, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ jeton, action, ...donnees }),
-    redirect: 'follow'
-  });
+  // Attente maximale (0.16.3, lecture IA) : passé ce délai, on n'attend plus la réponse.
+  const arret = delaiMs ? new AbortController() : null;
+  const minuteur = arret ? setTimeout(() => arret.abort(), delaiMs) : null;
+  let rep;
+  try {
+    rep = await fetch(api, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ jeton, action, ...donnees }),
+      redirect: 'follow',
+      signal: arret ? arret.signal : undefined
+    });
+  } catch (e) {
+    if (arret && arret.signal.aborted) throw new Error('ia-trop-longue');
+    throw e;
+  } finally { if (minuteur) clearTimeout(minuteur); }
   if (!rep.ok) throw new Error('HTTP ' + rep.status);
   const json = await rep.json();
   if (!json.ok) throw new Error(json.erreur || 'erreur-serveur');

@@ -154,6 +154,7 @@ export function resumeLecture(r) {
 // dessous, sur 2 ou 3 colonnes. On range chaque ligne sous le titre d'étape au-dessus d'elle, dans la même colonne.
 
 // Case à cocher au début d'une ligne, souvent mal lue : ☐, « O », « D », « QI », « [1 », « fa) », « © »… (suivie d'une majuscule).
+const FLECHE = /^\s*(?:→|->|=>|➔|➜)/;
 const PUCE = /^\s*(?:[☐□■▢◻❑•·●▪◦✓✔口]\s*|(?:[\[(][oO0QDIl1|]?[\])]?|[oO0QDIJl1|©®]{1,2}\)?|fa\)|=»|->|→|[«»+*=.¢])\s+(?=\p{Lu}))/u;
 /**
  * Fractions mal lues (0.14.0, réglé sur les recettes que l'utilisateur a corrigées à la main) :
@@ -181,7 +182,14 @@ const corrigerFractions = t => t
   .replace(/([½¼¾⅓⅔])\s*[eé]\s*[àa]\s+(?=soupe|th)/g, '$1 c. à ')            // « ½eà soupe »
   .replace(RE_F_QUART, '$1¼ ').replace(RE_F_DEMI, '$1½ ')
   .replace(RE_F_DOUTE, (m, a, i, tout) => { douter(tout, i + m.length, '½', i + a.length); return a + '½ '; })
-  .replace(RE_F_VIDE, (m, i, tout) => { douter(tout, i + m.length, '¼', i); return '(¼ '; });
+  .replace(RE_F_VIDE, (m, i, tout) => { douter(tout, i + m.length, '¼', i); return '(¼ '; })
+  // 0.16.3 (fiche Goodfood) : « Ajouter % de l'ail » = ⅔ ; « Ála poêle » = « À la poêle ».
+  .replace(RE_F_POURCENT, (m, a, i, tout) => { douter(tout, i + m.length, '⅔', i + a.length); return a + '⅔'; })
+  .replace(/Á/g, 'À').replace(/À(?=(?:la|le|les)\s|l['’])/g, 'À ')
+  .replace(RE_F_DEUX, (m, a, i, tout) => { douter(tout, i + m.length, '½', i + a.length); return a + '½'; });
+/** « 2 » mis pour ½ (0.16.3) : « Écraser 2 des pois chiches », « 2 tasse d'eau » (tasse sans s) ; aussi après une ligne coupée. */
+const RE_F_DEUX = /(^|[\s(])2(?=\s+(?:des|du|de\s+la|de\s+l['’]|tasse(?!s))(?:\s|$))/g;
+const RE_F_POURCENT = /(^|[\s(])%(?=\s+(?:de\b|d['’]|des\b|du\b|tasses?\b|c\s?[.,]))/g;
 const lettres = t => (t.match(/\p{L}/gu) || []).length;
 /** Ligne lue utile : du texte (pas du bruit lu dans une photo de plat), ou un numéro d'étape seul. */
 const utile = t => /^\d{1,2}\s*[.)]?$/.test(t) || (lettres(t) >= 2 && lettres(t) / t.replace(/\s/g, '').length >= 0.45);
@@ -197,7 +205,7 @@ export function ordonnerEtapes(boites) {
     const brut = corrigerFractions(String(b.t || '').replace(/\s+/g, ' ').trim());
     const puce = PUCE.test(brut);
     const t = brut.replace(PUCE, '').trim();
-    if (t && utile(t)) L.push({ ...b, t, puce, etoile: /^\*/.test(brut) });
+    if (t && utile(t)) L.push({ ...b, t, puce, etoile: /^\*/.test(brut), fleche: FLECHE.test(brut) });
   }
   if (L.length < 3) return null;
   const gauche = Math.min(...L.map(b => b.g)), W = Math.max(...L.map(b => b.d)) - gauche || 1;
@@ -261,9 +269,11 @@ export function etapesParBandes(boites, bandes) {
   const L = [];
   for (const b of boites || []) {
     const brut = corrigerFractions(String(b.t || '').replace(/\s+/g, ' ').trim());
-    if (/^\s*(?:→|->|=>|➔|➜|>)/.test(brut)) continue;                  // « → Porc haché : même instruction que ci-dessus. »
+    // « → Porc haché : même instruction… », « → Tofu : Assécher… » : ignorés, avec leurs lignes suivantes (0.16.3, dans points()).
+    const fleche = /^\s*(?:→|->|=>|➔|➜|>)/.test(brut);
     const puce = PUCE.test(brut);
-    const t = brut.replace(PUCE, '').trim();
+    const t = brut.replace(PUCE, '').replace(/^\s*(?:→|->|=>|➔|➜|>)\s*/, '').trim();
+    if (fleche) { L.push({ ...b, t: t || '→', puce: false, fleche }); continue; }
     if (t && utile(t) && !/\bchanger\s*[|:¦]/i.test(t)) L.push({ ...b, t, puce, etoile: /^\*/.test(brut) });
   }
   const hLigne = mediane(L.map(b => b.b - b.h)) || 10;
@@ -348,12 +358,17 @@ export function bandesDeTitres(boites) {
 /** Points d'une étape : une puce ou une phrase finie commence un nouveau point ; sinon c'est la suite de la ligne d'avant. */
 function points(lignes) {
   const res = [];
+  let saute = false;
   for (const l of lignes) {
+    // « → Tofu : Assécher… » (variante de protéine, sous une ligne) : ignoré jusqu'au prochain point à puce (0.16.3).
+    if (l.fleche) { saute = true; continue; }
+    if (saute && !l.puce) continue;
+    saute = false;
     const dernier = res[res.length - 1];
     if (dernier && !l.puce && !/[.!?)]$/.test(dernier)) res[res.length - 1] = (dernier.endsWith('-') ? dernier.slice(0, -1) : dernier + ' ') + l.t;
     else res.push(l.t);
   }
-  return res;
+  return res.map(t => t.replace(RE_F_DEUX, (m, a, i, tout) => { douter(tout, i + m.length, '½', i + a.length); return a + '½'; }));
 }
 
 /**
@@ -427,7 +442,7 @@ export function etapeDePage(page) {
     const b = corrigerFractions(String(brute || '').replace(/\s+/g, ' ').trim());
     const puce = PUCE.test(b) || /^[-•*·]\s/.test(b);
     const t = b.replace(PUCE, '').replace(/^[-•*·]\s*/, '').trim();
-    if (t && utile(t) && !/\bchanger\s*[|:]/i.test(t)) L.push({ t, puce }); // pastilles « Changer | Dinde hachée »
+    if (t && utile(t) && !/\bchanger\s*[|:]/i.test(t)) L.push({ t, puce, fleche: FLECHE.test(b) }); // pastilles « Changer | Dinde hachée »
   }
   let n = null, titre = '';
   const court = l => l && !l.puce && l.t.length <= 60 && !/[.;,]$/.test(l.t);

@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.16.2';
+const VERSION_APP = 'Ma Popote · v0.16.3';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -103,6 +103,7 @@ function messageErreur(e) {
   if (m === 'cle-ia-refusee') return 'Google refuse la clé Gemini : vérifie-la dans Réglages.';
   if (m === 'limite-ia') return 'Limite du jour de l\'IA atteinte : la photo est lue par le téléphone.';
   if (m === 'pas-de-cle-ia' || m === 'ia-indisponible') return 'L\'IA ne répond pas : la photo est lue par le téléphone.';
+  if (m === 'ia-trop-longue') return 'L\'IA met trop de temps : la photo est lue par le téléphone.';
   if (m === 'action-inconnue') return 'Le serveur n\'est pas encore à jour : réessaie dans quelques minutes.';
   if (/^Flipp a répondu/.test(m)) return 'Les circulaires ne répondent pas pour l\'instant (' + m + '). Réessaie plus tard.';
   if (/Failed to fetch|NetworkError|HTTP/.test(m)) return 'Pas de connexion au serveur.';
@@ -1505,7 +1506,7 @@ async function lirePhotoRecette(fichiers) {
         tic();
         const minuterie = setInterval(() => { if (!actif()) clearInterval(minuterie); else tic(); }, 1000);
         let r;
-        try { r = await appeler('lireRecetteIA', { photos }); } finally { clearInterval(minuterie); }
+        try { r = await appeler('lireRecetteIA', { photos }, undefined, undefined, 130000); } finally { clearInterval(minuterie); }
         if (!actif()) return;
         p.ia = [...(p.ia || []), r.recette];
         p.nbPhotos += liste.length;
@@ -1514,6 +1515,7 @@ async function lirePhotoRecette(fichiers) {
         parIA = true;
       } catch (e) {
         console.warn('IA', e);
+        p.erreurIA = e.message || String(e);
         if (!actif()) return;
         toast(messageErreur(e), 5000);
       }
@@ -1523,7 +1525,7 @@ async function lirePhotoRecette(fichiers) {
       if (!actif()) return; // annulé
       r.nettete = liste[rang]._nettete;
       p.lignes.push(...r.lignes); p.moteur = r.moteur;
-      if (r.lignes.some(l => l.trim())) { p.pages.push(pageLue(r)); derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, fichiers: p.fichiersIA }; }
+      if (r.lignes.some(l => l.trim())) { p.pages.push(pageLue(r)); derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, erreurIA: p.erreurIA || '', fichiers: p.fichiersIA }; }
       if (r.lignes.length) p.nbPhotos++;
     }
     p.etape = 'resultat';
@@ -1835,7 +1837,7 @@ async function envoyerDiagnostic() {
   }
   const photosIA = [];
   for (const f of derniereLecture.fichiers || []) { try { photosIA.push(await reduireImage(f, 1600, 0.7)); } catch (e) { console.warn('photo diagnostic', e); } }
-  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages, ia: derniereLecture.ia || null, modele: derniereLecture.modele || '', journal: derniereLecture.journal || [], photosIA });
+  const texte = JSON.stringify({ quand: derniereLecture.quand, version: VERSION_APP, pages, ia: derniereLecture.ia || null, modele: derniereLecture.modele || '', journal: derniereLecture.journal || [], erreurIA: derniereLecture.erreurIA || '', photosIA });
   const ok = await action('diagnostic', { donnees: texte, par: config.moi });
   if (ok) toast('Lecture envoyée. Tu peux le dire à Claude.', 4000);
 }
