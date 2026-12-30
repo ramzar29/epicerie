@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.18.2';
+const VERSION_APP = 'Ma Popote · v0.19.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -196,6 +196,8 @@ function appliquerCouleur() { document.documentElement.style.setProperty('--choi
 appliquerCouleur();
 
 function afficher() {
+  // Pendant qu'on glisse un article de la liste (0.19.0), on redessine seulement à la fin.
+  if (glisseEnCours) { afficherApres = true; return; }
   const y = window.scrollY;
   const actif = document.activeElement;
   const focus = actif && actif.id ? { id: actif.id, debut: actif.selectionStart, fin: actif.selectionEnd } : null;
@@ -405,6 +407,9 @@ function ecranListe() {
     groupes.get(g).push(x);
   }
   const ordre = [...groupes.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'fr'));
+  // Place choisie en glissant (0.19.0) ; sans place = à la fin, dans l'ordre d'ajout.
+  const rang = x => (typeof x.a.ordre === 'number' ? x.a.ordre : Infinity);
+  for (const l of groupes.values()) l.sort((p, q) => (rang(p) - rang(q)) || 0);
 
   return h('div', {},
     retourCirculaire ? entete('Liste d\'épicerie', revenirCirculaire, { texteRetour: retourCirculaire.magasin }) : entete('Liste d\'épicerie'),
@@ -421,12 +426,111 @@ function ecranListe() {
       !donnees.liste.length ? h('p', { class: 'vide' }, 'La liste est vide. Ajoute un article ci-dessus, ou touche un article dans une circulaire.') : null,
       ordre.map(g => h('section', { class: 'groupe' },
         h('h2', { class: 'titre-groupe' }, g || 'Aucun rabais trouvé', h('span', { class: 'petit' }, ' · ' + groupes.get(g).length)),
-        groupes.get(g).map(x => ligneArticle(x.a, x.o)))),
+        groupes.get(g).map(x => deplacable(ligneArticle(x.a, x.o), x.a)))),
       coches.length ? h('section', { class: 'groupe' },
         h('h2', { class: 'titre-groupe' }, '✓ Dans le panier', h('span', { class: 'petit' }, ' · ' + coches.length)),
         coches.map(x => ligneArticle(x.a, x.o)),
         h('button', { class: 'secondaire large', onclick: viderCoches }, 'Retirer les articles cochés de la liste')) : null,
       h('p', { class: 'pied' }, donnees.luLe ? 'Circulaires lues le ' + heure(donnees.luLe) : '')));
+}
+
+/**
+ * Réorganiser la liste (0.19.0) : tenir un article 1 s (il se soulève, petite vibration), le glisser plus haut ou plus bas
+ * dans son épicerie, puis le lâcher. Bouger le doigt avant 1 s = défilement normal. L'ordre est enregistré (action ordonner).
+ */
+let glisseEnCours = false, afficherApres = false;
+function deplacable(ligne, a) {
+  if (a.temporaire || !a.id) return ligne;
+  ligne.dataset.id = a.id;
+  let minuterie = null, actif = false, aGlisse = false, x0 = 0, y0 = 0, yDoigt = 0, scroll0 = 0;
+  let lignes = [], centres = [], depart = 0, cible = 0, pas = 0, image = 0;
+  const annuler = () => { clearTimeout(minuterie); minuterie = null; };
+  const debut = (x, y) => { annuler(); x0 = x; y0 = yDoigt = y; minuterie = setTimeout(lever, 1000); };
+  const lever = () => {
+    minuterie = null;
+    if (!ligne.isConnected || !ligne.parentElement) return;
+    lignes = [...ligne.parentElement.children].filter(e => e.classList.contains('ligne-article') && e.dataset.id);
+    if (lignes.length < 2) return;
+    actif = true; aGlisse = true; glisseEnCours = true; afficherApres = false;
+    depart = cible = lignes.indexOf(ligne);
+    // Les articles n'ont pas tous la même hauteur : les autres se poussent de la hauteur de celui qu'on glisse.
+    const rects = lignes.map(e => e.getBoundingClientRect());
+    const ecart = Math.max(0, rects[1].top - rects[0].bottom);
+    pas = rects[depart].height + ecart;
+    centres = rects.map(r => r.top + r.height / 2);
+    scroll0 = window.scrollY;
+    ligne.classList.add('souleve');
+    document.body.classList.add('glisse-liste');
+    if (navigator.vibrate) navigator.vibrate(30);
+    boucle();
+  };
+  const placer = () => {
+    const dy = yDoigt - y0 + (window.scrollY - scroll0);
+    ligne.style.transform = 'translateY(' + dy + 'px)';
+    const centre = centres[depart] + dy;
+    cible = centres.filter((c, i) => i !== depart && c < centre).length;
+    lignes.forEach((e, i) => {
+      if (e === ligne) return;
+      const d = depart < cible && i > depart && i <= cible ? -pas : depart > cible && i < depart && i >= cible ? pas : 0;
+      e.style.transform = d ? 'translateY(' + d + 'px)' : '';
+    });
+  };
+  // Près du haut ou du bas de l'écran, la page défile toute seule.
+  const boucle = () => {
+    if (!actif) return;
+    const v = yDoigt > innerHeight - 120 ? 9 : yDoigt < 130 ? -9 : 0;
+    if (v) window.scrollBy(0, v);
+    placer();
+    image = requestAnimationFrame(boucle);
+  };
+  const fin = () => {
+    annuler();
+    window.removeEventListener('mousemove', sourisBouge);
+    window.removeEventListener('mouseup', fin);
+    if (!actif) return;
+    actif = false;
+    cancelAnimationFrame(image);
+    for (const e of lignes) e.style.transform = '';
+    ligne.classList.remove('souleve');
+    document.body.classList.remove('glisse-liste');
+    glisseEnCours = false;
+    if (cible !== depart) {
+      const ids = lignes.map(e => e.dataset.id);
+      ids.splice(cible, 0, ids.splice(depart, 1)[0]);
+      enregistrerOrdre(ids);
+    } else if (afficherApres) afficher();
+    afficherApres = false;
+  };
+  const sourisBouge = e => {
+    if (actif) { yDoigt = e.clientY; e.preventDefault(); placer(); }
+    else if (minuterie && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) annuler();
+  };
+  const horsCase = e => !e.target.closest('input');
+  ligne.addEventListener('touchstart', e => { if (e.touches.length === 1 && horsCase(e)) debut(e.touches[0].clientX, e.touches[0].clientY); else annuler(); }, { passive: true });
+  ligne.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (actif) { yDoigt = t.clientY; if (e.cancelable) e.preventDefault(); placer(); }
+    else if (minuterie && Math.hypot(t.clientX - x0, t.clientY - y0) > 10) annuler();
+  }, { passive: false });
+  ligne.addEventListener('touchend', fin);
+  ligne.addEventListener('touchcancel', fin);
+  ligne.addEventListener('mousedown', e => {
+    if (e.button !== 0 || !horsCase(e) || e.sourceCapabilities?.firesTouchEvents) return;
+    debut(e.clientX, e.clientY);
+    window.addEventListener('mousemove', sourisBouge);
+    window.addEventListener('mouseup', fin);
+  });
+  // Après un glissement, lever le doigt n'ouvre pas la fiche de l'article.
+  ligne.addEventListener('click', e => { if (aGlisse) { aGlisse = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  ligne.addEventListener('pointerdown', () => { aGlisse = false; });
+  ligne.addEventListener('contextmenu', e => e.preventDefault());
+  return ligne;
+}
+
+async function enregistrerOrdre(ids) {
+  ids.forEach((id, i) => { const a = donnees.liste.find(x => String(x.id) === String(id)); if (a) a.ordre = i + 1; });
+  afficher();
+  if (!(await action('ordonner', { ids }))) charger();
 }
 
 /** Articles de la liste moins chers (ou en rabais) dans les circulaires à venir. */
@@ -1376,7 +1480,8 @@ function ecranRecette() {
       tempsTotal(r) ? h('p', { class: 'petit' }, '⏱️ ' + tempsTotal(r)) : null,
       h('h2', { class: 'titre-recette' }, 'Ingrédients'),
       ingredients.length ? h('div', { class: 'ingredients' }, ingredients.map(i => h('div', { class: 'ingredient' + (facteur !== 1 && i.v !== null ? ' ajuste' : '') },
-        h('span', { class: 'qte' }, quantitePour(i, facteur)),
+        // « (2,5 L) » ne se coupe pas en deux lignes (0.19.0).
+        h('span', { class: 'qte' }, quantitePour(i, facteur).replace(/\([^)]*\)/g, m => m.replace(/ /g, '\u00a0'))),
         h('span', {}, i.v === null ? i.texte : i.nom))))
         : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
       ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,

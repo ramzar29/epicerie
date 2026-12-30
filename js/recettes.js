@@ -161,7 +161,29 @@ export function texteQuantite(v, v2, unite, format = '') {
 export function quantitePour(ing, facteur) {
   if (ing.v === null) return '';
   if (Math.abs(facteur - 1) < 1e-9) return ing.qte;
-  return texteQuantite(ing.v * facteur, ing.v2 ? ing.v2 * facteur : null, ing.unite, ing.format);
+  const format = MESURES.has(ing.unite) ? formatPour(ing.format, facteur) : ing.format;
+  return texteQuantite(ing.v * facteur, ing.v2 ? ing.v2 * facteur : null, ing.unite, format);
+}
+
+/** Unités de mesure : leur équivalent entre parenthèses change avec les portions (0.19.0).
+ * « 5 tasses (1,25 L) » x2 -> « 10 tasses (2,5 L) ». Un contenant garde sa taille : « 2 boîtes (540 ml) ». */
+const MESURES = new Set(['tasse', 'cs', 'ct', 'lb', 'oz', 'kg', 'g', 'ml', 'l']);
+
+/** Chaque nombre de « (125 mL) » multiplié par le facteur ; l'unité écrite est gardée telle quelle. */
+function formatPour(format, facteur) {
+  if (!format) return format;
+  let res = '', i = 0;
+  while (i < format.length) {
+    const avant = i === 0 ? '' : format.charAt(i - 1);
+    const n = /[\d½¼¾⅓⅔⅛⅜⅝⅞]/.test(format.charAt(i)) && !/[\d.,]/.test(avant) ? lireNombre(format, i) : null;
+    if (!n) { res += format.charAt(i); i++; continue; }
+    const u = simple(format.slice(n.fin)).trim().match(/^(ml|g|l|kg)\b/);
+    const v = n.v * facteur;
+    // Litres et kilos en décimales (« 2,5 L »), ml et g arrondis, le reste en fractions (« 2 ½ po »).
+    res += u && (u[1] === 'l' || u[1] === 'kg') ? String(Math.round(v * 100) / 100).replace('.', ',') : texteNombre(v, u ? u[1] : null);
+    i = n.fin;
+  }
+  return res;
 }
 
 /** Portions écrites dans la recette (« 6 », « 12 muffins », « 4 à 6 ») -> nombre, ou null. */

@@ -656,3 +656,9 @@ body { overflow-x: clip; } /* clip : pas de zone de défilement, la barre du hau
 /* 0.18.2 : avec le 📰 dans la case, un long prix (« Prix membres 6,99 $ ») passe à la ligne au lieu d'écraser le nom */
 .ligne-rabais-cadre .ligne-rabais-prix { white-space: normal; max-width: 30%; text-align: right; }
 .ligne-rabais-cadre .ligne-rabais-texte { min-width: 96px; }
+
+/* 0.19.0 : réorganiser la liste (tenir 1 s et glisser) */
+.groupe > .ligne-article { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ligne-article.souleve { position: relative; z-index: 6; scale: 1.03; box-shadow: 0 12px 28px rgba(0, 0, 0, .28); transition: scale .12s, box-shadow .12s; }
+body.glisse-liste .groupe > .ligne-article:not(.souleve) { transition: transform .15s ease; }
+body.glisse-liste { -webkit-user-select: none; user-select: none; }
