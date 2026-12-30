@@ -71,6 +71,9 @@ const FAUTES = {
   doignon: "d'oignon", loignon: "l'oignon", doignons: "d'oignons", lentretemps: "l'entretemps", that: 'thaï', thai: 'thaï',
   ebulition: 'ébullition', ébulition: 'ébullition', ebullition: 'ébullition', mayo: 'mayo',
   enfoumer: 'enfourner', enfoumez: 'enfournez', enfoumé: 'enfourné', ognon: 'oignon', ognons: 'oignons', oignoms: 'oignons',
+  // 0.20.0 : fiches Goodfood lues par le téléphone (2026-12-30).
+  cingembre: 'gingembre', ern: 'en', feuiles: 'feuilles', pouletet: 'poulet et', retoumant: 'retournant', retoumer: 'retourner',
+  retoumez: 'retournez', quil: "qu'il", quils: "qu'ils",
 };
 
 // Après d/l/j/qu, ces mots ne font pas une élision (« lunes » n'est pas « l'unes »).
@@ -126,6 +129,8 @@ export function corrigerMot(mot, connus = new Set()) {
   const { connus: dico, parSans, liste } = base();
   const m = min(mot);
   if (FAUTES[m] && FAUTES[m] !== m) return casse(mot, FAUTES[m]);
+  // Majuscule au milieu d'un mot connu (« DépOser ») : le reste en minuscules (0.20.0).
+  if (/\p{Ll}\p{Lu}/u.test(mot) && mot !== mot.toUpperCase() && (dico.has(m) || connus.has(m))) return mot.charAt(0) + mot.slice(1).toLowerCase();
   if (m.length < 2 || /\d/.test(m) || dico.has(m) || connus.has(m)) return mot;
   // Mot collé à « à » (« ébullitionà », « Ajouterà »).
   if (m.length > 3 && m.endsWith('à') && dico.has(m.slice(0, -1))) return mot.slice(0, -1) + ' à';
@@ -164,6 +169,14 @@ export function corrigerMot(mot, connus = new Set()) {
 /** Corrige un texte lu (une ou plusieurs lignes). connus : mots de tes recettes, en minuscules. */
 export function corrigerTexte(texte, connus = new Set()) {
   return String(texte || '').split('\n').map(l => l
+    // Lettres d'autres langues lues à la place des nôtres (0.20.0) : « ďhuile », « cộté », « qưils ».
+    .replace(/[ďľ]/g, c => (c === 'ď' ? 'd' : 'l') + "'").replace(/ộ/g, 'ô').replace(/[ưụ]/g, 'u').replace(/[ơọ]/g, 'o').replace(/ạ/g, 'a').replace(/ẹ/g, 'e').replace(/ị/g, 'i')
+    .replace(/^((?:[-#]\s*)?)[dDoOqQ0]\s+(?=\p{Lu}\p{Ll}{2})/u, '$1')       // « d Dans une poêle » : case à cocher lue comme une lettre
+    .replace(/(^|[-#]\s*|\s)D[AÀ]\s?la\b/g, '$1À la')                      // « DAla poêle »
+    .replace(/\bflet\s+d['’]huile/g, "filet d'huile")
+    .replace(/\boe que\b/g, 'ce que').replace(/\bqu['’]ls\b/g, "qu'ils").replace(/\bce quelles\b/g, "ce qu'elles")
+    .replace(/\bc\s?\.\s?à\s?s\s?[.,](?=\s|$)/g, 'c. à s.').replace(/\bc\s?\.\s?à\s?t\s?[.,](?=\s|$)/g, 'c. à t.')
+    .replace(/\bc\s?\.\s?às\s?[.,](?=\s|$)/g, 'c. à s.').replace(/\bc\s?\.\s?àt\s?[.,](?=\s|$)/g, 'c. à t.')
     .replace(/(\d)\s*à\s*(\d)/g, '$1 à $2')                         // « 5à7 »
     .replace(/(^|\s)[lI|](?=\s+(?:œufs?|oeufs?|c?eufs?)\b)/g, '$11')         // « l euf » = « 1 œuf »
     .replace(/(\d)(min|minutes?|h|ml|g|kg|lb|oz)\b/g, '$1 $2')      // « 7min »
@@ -178,7 +191,12 @@ export function corrigerTexte(texte, connus = new Set()) {
         return r && !/['’]/.test(r) ? mot.slice(0, i + 1) + corrigerMot(r, connus) : mot;
       }
       return corrigerMot(mot, connus);
-    })).join('\n');
+    })
+    // Point d'une étape : majuscule lue au milieu d'une phrase sur un mot courant (« qu'elles Commencent à ») (0.20.0).
+    .replace(/^(-\s.*?)$/u, pt => pt.replace(/(\p{Ll}[,;]?\s)(\p{Lu})(\p{Ll}{3,})\b/gu, (t, a, M, r) => {
+      const w = (M + r).toLowerCase();
+      return base().connus.has(w) || connus.has(w) ? a + w : t;
+    }))).join('\n');
 }
 
 /** Mots des recettes déjà enregistrées (pour ne pas « corriger » un nom que l'utilisateur a écrit). */

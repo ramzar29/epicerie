@@ -9,7 +9,7 @@ import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from '.
 import { motsConnus, corrigerTexte } from './dico.js';
 import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.19.0';
+const VERSION_APP = 'Ma Popote · v0.20.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -994,7 +994,6 @@ function carteRabais(r, changement) {
 // ------------------------------------------------------------------ Réglages
 
 function ecranReglages() {
-  const cleIA = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Clé Gemini', 'aria-label': 'Clé Gemini', spellcheck: 'false' });
   const fermer = () => { fenetre = null; motCleEdite = null; nouveauFoyer = false; afficher(); };
   const principal = estPrincipal();
   const code = h('input', { type: 'text', value: donnees.codePostal ? donnees.codePostal.replace(/^(...)(...)$/, '$1 $2') : '',
@@ -1019,15 +1018,6 @@ function ecranReglages() {
         h('div', {}, h('strong', {}, 'Code postal'), h('div', { class: 'petit' }, 'Pour trouver les circulaires de ta région (commun à ton foyer).')),
         h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCodePostal(code.value); } },
           code, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))),
-      principal ? h('div', { class: 'ligne-reglage empile' },
-        h('div', {}, h('strong', {}, '✨ Lecture des recettes par l\'IA'),
-          h('div', { class: 'petit' }, donnees.ia
-            ? 'Active : les photos de recettes sont lues par Google Gemini Flash (clé gratuite, commune à la famille). Si l\'IA ne répond pas, le téléphone lit la photo lui-même.'
-            : 'Colle ici ta clé Gemini gratuite, créée sur aistudio.google.com (« Get API key »). Elle est gardée dans ton script Google, jamais sur ce téléphone.')),
-        donnees.ia
-          ? h('button', { class: 'secondaire', disabled: !!occupe, onclick: () => changerCleIA('') }, 'Enlever la clé')
-          : h('form', { class: 'ajout-boutons', onsubmit: e => { e.preventDefault(); changerCleIA(cleIA.value); } },
-            cleIA, h('button', { type: 'submit', class: 'principal', disabled: !!occupe }, 'Enregistrer'))) : null,
       reglageMotsCles(),
       h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Épiceries'), h('div', { class: 'petit' }, 'Cochées = leurs circulaires sont lues et comparées. Les autres épiceries trouvées dans ta région sont ajoutées ici automatiquement, décochées.')),
@@ -1699,12 +1689,11 @@ function ecranPhotoRecette() {
           n ? '＋ Autre photo' : scannerDispo() ? 'Scanner les pages' : 'Prendre une photo'),
         h('button', { class: 'choix', onclick: () => choisirImage(false, ajouterPile, { plusieurs: true }) }, h('span', { class: 'gros' }, '🖼️'), 'Choisir des images')),
       n ? h('button', { class: 'principal large', onclick: () => { const l = p.pile; p.pile = []; lirePhotoRecette(l); } },
-        (donnees.ia ? '✨ Lire ' : '🔎 Lire ') + (n > 1 ? 'les ' + n + ' photos' : 'la photo')) : null,
+        '🔎 Lire ' + (n > 1 ? 'les ' + n + ' photos' : 'la photo')) : null,
       h('p', { class: 'petit' }, n ? 'Ajoute toutes les photos de la recette (recto, verso, pages), puis touche « Lire » : tout est lu d\'un coup.'
         : p.nbPhotos ? 'La suite de la recette (autre page, autre capture) : elle s\'ajoute à ce qui est déjà lu.'
         : 'Un livre, une fiche (recto et verso), une page de magazine ou une capture d\'écran. Prends toutes les photos, puis touche « Lire » : la fiche s\'ouvrira déjà remplie, tu pourras tout corriger.'),
-      h('p', { class: 'petit' }, donnees.ia ? '✨ Les photos sont lues par Google Gemini (clé gratuite : Google peut s\'en servir pour améliorer ses produits). L\'app ne les garde pas.'
-        : '🔒 La photo reste sur ce téléphone et n\'est pas gardée.'),
+      h('p', { class: 'petit' }, '🔒 La photo est lue par ce téléphone et n\'est pas gardée.'),
       p.nbPhotos ? h('button', { class: 'secondaire large', onclick: () => { p.etape = 'resultat'; afficher(); } }, 'Retour') : null);
   } else if (p.etape === 'lecture') {
     corps.push(h('h2', {}, 'Lecture de la photo'),
@@ -1775,37 +1764,8 @@ async function lirePhotoRecette(fichiers) {
       if (!(await accepterNettete(liste[rang], rang, liste.length))) { if (actif()) { p.etape = p.nbPhotos ? 'resultat' : 'choix'; afficher(); } return; }
       if (!actif()) return;
     }
-    // ✨ Lecture par l'IA (0.15.0) : toutes les photos d'un coup ; sinon (pas de clé, limite, pas de réseau) le téléphone.
-    let parIA = false;
-    if (donnees.ia && navigator.onLine !== false) {
-      const etatIA = (texte, pct) => { if (!actif()) return; p.statut = texte; p.pct = pct; const st = document.getElementById('photo-statut'), b = document.getElementById('photo-barre');
-        if (st) st.textContent = texte; if (b) b.style.width = pct + '%'; };
-      p.moteur = 'ia'; afficher(); etatIA(liste.length > 1 ? 'Envoi des ' + liste.length + ' photos à l\'IA…' : 'Envoi de la photo à l\'IA…', 15);
-      try {
-        const photos = [];
-        for (const f of liste) photos.push(await imagePourIA(f));
-        if (!actif()) return;
-        const t0 = Date.now();
-        const tic = () => { const sec = Math.round((Date.now() - t0) / 1000);
-          etatIA('Lecture par l\'IA… ' + sec + ' s (jusqu\'à 2 min)', Math.min(95, 45 + Math.round(sec / 2))); };
-        tic();
-        const minuterie = setInterval(() => { if (!actif()) clearInterval(minuterie); else tic(); }, 1000);
-        let r;
-        try { r = await appeler('lireRecetteIA', { photos }, undefined, undefined, 130000); } finally { clearInterval(minuterie); }
-        if (!actif()) return;
-        p.ia = [...(p.ia || []), r.recette];
-        p.nbPhotos += liste.length;
-        p.fichiersIA = [...(p.fichiersIA || []), ...liste];
-        derniereLecture = { quand: new Date().toISOString(), pages: p.pages, ia: p.ia, modele: r.modele, journal: r.journal || [], fichiers: p.fichiersIA };
-        parIA = true;
-      } catch (e) {
-        console.warn('IA', e);
-        p.erreurIA = e.message || String(e);
-        if (!actif()) return;
-        toast(messageErreur(e), 5000);
-      }
-    }
-    for (rang = 0; !parIA && rang < liste.length; rang++) {
+    // 0.20.0 : plus d'IA (Gemini ne répondait pas souvent) : toujours lu par le téléphone (ML Kit, sinon Tesseract).
+    for (rang = 0; rang < liste.length; rang++) {
       const r = await lireImage(liste[rang], progres, m => { if (actif() && p.moteur !== m) { p.moteur = m; afficher(); } }, { colonnes: true });
       if (!actif()) return; // annulé
       r.nettete = liste[rang]._nettete;
@@ -2400,13 +2360,6 @@ function changerCodePostal(valeur) {
   relecture('Recherche des circulaires pour ' + code.replace(/^(...)(...)$/, '$1 $2') + '…', 'codePostal', { code });
 }
 
-/** Clé Gemini (0.15.0) : envoyée au script, qui la garde ; '' = l'enlever. */
-async function changerCleIA(valeur) {
-  const cle = String(valeur || '').trim();
-  if (!cle && donnees.ia && !confirm('Enlever la clé Gemini ? Les photos de recettes seront lues par le téléphone.')) return;
-  if (!cle && !donnees.ia) { toast('Colle d\'abord la clé.'); return; }
-  await action('cleIA', { cle }, rep => { donnees.ia = !!rep.ia; });
-}
 
 function actualiser() { relecture('Lecture des circulaires…', 'actualiser', {}); }
 

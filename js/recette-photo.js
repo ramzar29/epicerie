@@ -65,6 +65,8 @@ export function analyserRecette(lignesBrutes) {
     let l = ligne;
     if (!l || !/[a-zA-Zà-ÿ0-9½¼¾]/.test(l)) continue;
     if (!/\d/.test(l) && (l.match(/\p{L}/gu) || []).length < 3) continue; // « MD » : bout de logo ou d'icône
+    if (/\d/.test(l) && !/\p{L}{3}/u.test(l) && !/[½¼¾⅓⅔]/.test(l)) continue;       // « 556 S330 » : code au bas de la fiche (0.20.0)
+    if (RE_TITRE_TEMPS.test(l.replace(/^\W*\b(?:md|o|©)\b\s*/i, ''))) continue;   // « TEMPS DE CUISSON » sans le temps (coupé) (0.20.0)
     const s = simple(l).replace(/\s*:$/, '').trim();
 
     const dbl = l.length <= 60 && l.match(RE_DOUBLE);
@@ -301,7 +303,14 @@ export function etapesParBandes(boites, bandes) {
       if (x.etoile && x.h > basPage - 3 * hLigne) return false;              // « ** Cuire jusqu'à… » en bas de page
       return true;
     }).sort((x, y) => x.h - y.h || x.g - y.g);
-    return { z, n, brut: String(z.titre || ''), titre: casse(titre.replace(/^\W+/, '')), points: points(lignes) };
+    // Titre sur 2 lignes (« 2. FAIRE LA GARNITURE ARACHIDES-OIGNONS » / « VERTS ») : la ligne en majuscules juste dessous (0.20.0).
+    while (lignes.length && !lignes[0].puce && majuscules(lignes[0].t) && lignes[0].h - z.b < 2.5 * hb) titre += ' ' + lignes.shift().t;
+    // Étape avec des cases à cocher : un texte sans case loin sous la dernière ligne n'en fait pas partie (logo, pub, QR).
+    const puces = lignes.some(x => x.puce);
+    if (puces) for (let i = 1; i < lignes.length; i++) {
+      if (!lignes[i].puce && lignes[i].h - lignes[i - 1].b > 4 * hLigne) { lignes.length = i; break; }
+    }
+    return { z, n, puces, brut: String(z.titre || ''), titre: casse(titre.replace(/^\W+/, '')), points: points(lignes) };
   });
   // Encadrés « Changer | Dinde hachée » sous une étape : leur bande répète le titre de l'étape (« 2 Former les boulettes »,
   // la barre « | » n'est pas toujours lue), ou leur texte commence par « Changer ». Pas des étapes (leurs zones ont déjà
@@ -312,6 +321,11 @@ export function etapesParBandes(boites, bandes) {
     const variante = /^\s*\d{1,2}\s*[|¦│]?\s+\p{L}/u.test(e.brut) && etapes.some(o => o !== e && cleT(o) && cleT(o) === cleT(e));
     if (variante || /^\W*changer\b/i.test(e.points[0] || '')) etapes.splice(i, 1);
   }
+  // Case de publicité (« 6. Célébrons la cuisine autochtone… ») : un paragraphe sans cases à cocher alors que les autres
+  // étapes en ont (0.20.0).
+  // Une vraie étape dont les cases n'ont pas été lues a au moins un verbe de cuisine (« couper », « cuire »).
+  const cuisine = e => RE_VERBE_CUISINE.test(simple(e.points.join(' ')));
+  if (etapes.filter(e => e.puces).length >= 2) for (let i = etapes.length - 1; i >= 0; i--) if (!etapes[i].puces && etapes[i].points.length && !cuisine(etapes[i])) etapes.splice(i, 1);
   // Ordre : par numéro s'ils sont tous lus (et différents), sinon rangée par rangée, de gauche à droite.
   const nums = etapes.map(e => e.n);
   if (nums.every(x => x !== null) && new Set(nums).size === nums.length) etapes.sort((x, y) => x.n - y.n);
@@ -353,6 +367,14 @@ export function bandesDeTitres(boites) {
     if ((boites || []).some(o => o.h > b && o.h < b + 6 * hl && o.g >= c - 2 * hl && o.g < c + 0.5 * largeur)) res.push({ g: c, d: c + largeur, h, b, titre: '' });
   }
   return res;
+}
+
+const RE_VERBE_CUISINE = /\b(?:ajout|cuir|cuis|coup|chauff|grill|melang|serv|vers|dispos|retir|prechauff|incorpor|garn|transfer|repart|lav|tranch|hach|fai|reserv|egoutt|port|assaisonn|depos|frott|essuy|plac|remu|rinc|pel|eminc|enfourn|badigeonn|sal|poivr|mijot|fouett|rot|dor|saut|press|arros|reduir|recouvr|couvr)(?:er|ir|re|ez|ant|e|ent)\b/;
+
+/** Ligne écrite en majuscules (au moins 3 lettres). */
+function majuscules(t) {
+  const l = String(t || '').match(/\p{L}/gu) || [], M = String(t || '').match(/\p{Lu}/gu) || [];
+  return l.length >= 3 && M.length >= 0.85 * l.length;
 }
 
 /** Points d'une étape : une puce ou une phrase finie commence un nouveau point ; sinon c'est la suite de la ligne d'avant. */
@@ -878,7 +900,7 @@ function corrigerLecture(res, connus) {
 
 function analyserPages0(pages) {
   const simples = [], etapes = [], grilles = [], restes = [];
-  let nom = '', total = '';
+  let nom = '', total = '', sansTitre = false;
   for (const p of pages || []) {
     // Grille lue mot par mot ; sans les mots (anciennes lectures), la meilleure des deux façons.
     let gr = ingredientsGrille(p);
@@ -894,13 +916,18 @@ function analyserPages0(pages) {
     const o = etapesParBandes(p.boites, p.bandes) || etapesParBandes(p.boites, bandesDeTitres(p.boites)) || ordonnerEtapes(p.boites);
     if (!o || o.etapes.length < 2) { // « 3 » et « 4 » lus dans la photo du plat : pas une fiche d'étapes
       simples.push(...(p.lignes || []));
-      if (/in[gc]r[ée]dients/i.test((p.lignes || []).join(' '))) nom = nom || titreDesBoites(p.boites);
+      if (/in[gc]r[ée]dients/i.test((p.lignes || []).join(' '))) {
+        nom = nom || titreDesBoites(p.boites);
+        // Pas de gros titre sur la photo (coupé) : nom vide plutôt qu'un petit badge (« HAUTS DE CUISSES… ») (0.20.0).
+        if (!nom && (p.boites || []).length) sansTitre = true;
+      }
       continue;
     }
     simples.push(...o.avant);
     etapes.push(...o.etapes);
   }
   const res = analyserRecette(simples);
+  if (!nom && sansTitre) res.nom = '';
   if (nom) res.nom = nom.replace(/\b([Bb])c?euf\b/g, '$1œuf'); // « beuf », « bceuf » : œ mal lu
   const barres = fusionnerListes(grilles);
   if (barres.length) {
