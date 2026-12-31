@@ -99,8 +99,34 @@ function nomPourListe(nom) {
   return t.charAt(0).toLocaleUpperCase('fr-CA') + t.slice(1);
 }
 
-/** Ingrédients d'une recette (une ligne par ingrédient ; lignes vides ignorées). */
-export const lireIngredients = texte => String(texte || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(lireIngredient);
+/**
+ * Titre de section dans les ingrédients (0.21.0) : « # Vinaigrette » ou « Vinaigrette : » (sans quantité au début).
+ * -> le titre, ou null si la ligne est un ingrédient.
+ */
+export function titreSection(ligne) {
+  const l = String(ligne || '').trim();
+  const d = l.match(/^#+\s*(.*)$/);
+  if (d) return d[1].replace(/\s*:\s*$/, '').trim();
+  const c = l.replace(/^\s*(?:[-•*·▪●◦])\s*/, '').match(/^(.{2,50}?)\s*:\s*$/);
+  if (c && /\p{L}/u.test(c[1]) && !lireQuantite(c[1])) return c[1].trim();
+  return null;
+}
+
+const lignesDe = texte => String(texte || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+/** Ingrédients d'une recette (une ligne par ingrédient ; lignes vides et titres de section ignorés). */
+export const lireIngredients = texte => lignesDe(texte).filter(l => titreSection(l) === null).map(lireIngredient);
+
+/** Ingrédients par section : [{ titre ('' = avant le 1er titre), ingredients: [...] }] ; sections vides de titre sans ingrédient gardées. */
+export function lireSections(texte) {
+  const sections = [{ titre: '', ingredients: [] }];
+  for (const l of lignesDe(texte)) {
+    const t = titreSection(l);
+    if (t !== null) sections.push({ titre: t, ingredients: [] });
+    else sections[sections.length - 1].ingredients.push(lireIngredient(l));
+  }
+  return sections.filter(s => s.titre || s.ingredients.length);
+}
 
 /** Étapes : une par ligne, sans la numérotation écrite à la main (« 1. », « 2) », « - »). */
 export const lireEtapes = texte => String(texte || '').split(/\r?\n/)

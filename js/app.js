@@ -7,9 +7,9 @@ import { estNatif, estAndroidNavigateur, lienOuvrirApp, brancherAndroid, version
 import { lireImage, proposer, MOTEURS, scannerDispo, scanner, mesurerNettete, SEUIL_FLOU } from './photo.js';
 import { analyserPages, resumeLecture, etapeDePage, ajouterIngredients } from './recette-photo.js';
 import { motsConnus, corrigerTexte } from './dico.js';
-import { lireIngredients, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
+import { lireIngredients, lireSections, lireEtapes, lireEtapesGroupees, texteDesEtapes, quantitePour, nombrePortions, memeArticle, additionner, texteNombre, tempsTotal, morceauxFour } from './recettes.js';
 
-const VERSION_APP = 'Ma Popote · v0.20.0';
+const VERSION_APP = 'Ma Popote · v0.21.0';
 const NOM_APP = 'Ma Popote & Circulaires';
 const racine = document.getElementById('app');
 
@@ -1469,10 +1469,13 @@ function ecranRecette() {
       facteur !== 1 ? h('p', { class: 'alerte douce' }, 'Quantités ajustées pour ' + texteNombre(vues) + ' portions. La recette garde ses ' + texteNombre(base) + ' portions d\'origine.') : null,
       tempsTotal(r) ? h('p', { class: 'petit' }, '⏱️ ' + tempsTotal(r)) : null,
       h('h2', { class: 'titre-recette' }, 'Ingrédients'),
-      ingredients.length ? h('div', { class: 'ingredients' }, ingredients.map(i => h('div', { class: 'ingredient' + (facteur !== 1 && i.v !== null ? ' ajuste' : '') },
-        // « (2,5 L) » ne se coupe pas en deux lignes (0.19.0).
-        h('span', { class: 'qte' }, quantitePour(i, facteur).replace(/\([^)]*\)/g, m => m.replace(/ /g, '\u00a0'))),
-        h('span', {}, i.v === null ? i.texte : i.nom))))
+      // Sections (0.21.0) : « # Vinaigrette » -> sous-titre, ses ingrédients dessous.
+      ingredients.length ? h('div', { class: 'ingredients' }, lireSections(r.ingredients).flatMap(sec => [
+        sec.titre ? h('h3', { class: 'section-ingredients' }, sec.titre) : null,
+        ...sec.ingredients.map(i => h('div', { class: 'ingredient' + (facteur !== 1 && i.v !== null ? ' ajuste' : '') },
+          // « (2,5 L) » ne se coupe pas en deux lignes (0.19.0).
+          h('span', { class: 'qte' }, quantitePour(i, facteur).replace(/\([^)]*\)/g, m => m.replace(/ /g, '\u00a0'))),
+          h('span', {}, i.v === null ? i.texte : i.nom)))]))
         : h('p', { class: 'petit' }, 'Aucun ingrédient écrit.'),
       ingredients.length ? h('button', { class: 'principal large', onclick: () => ouvrirAjoutRecette(r, facteur, vues) }, '🛒 Ajouter à ma liste') : null,
       r.semaine ? h('div', { class: 'dans-semaine' }, h('span', {}, '📅 Dans les repas de la semaine'),
@@ -1498,9 +1501,10 @@ function ecranModifierRecette() {
       oninput: e => { b[cle] = e.target.value; if (attrs.apres) attrs.apres(); } }));
   const apercu = h('div', { class: 'apercu-ingredients' });
   const majApercu = () => {
-    const l = lireIngredients(b.ingredients);
-    apercu.replaceChildren(...(l.length ? [h('p', { class: 'petit' }, 'Compris comme :'),
-      ...l.map(i => h('div', { class: 'ingredient' }, h('span', { class: 'qte' }, i.qte || '—'), h('span', {}, i.v === null ? i.texte : i.nom)))] : []));
+    const secs = lireSections(b.ingredients);
+    apercu.replaceChildren(...(secs.length ? [h('p', { class: 'petit' }, 'Compris comme :'),
+      ...secs.flatMap(sec => [sec.titre ? h('h3', { class: 'section-ingredients' }, sec.titre) : null,
+        ...sec.ingredients.map(i => h('div', { class: 'ingredient' }, h('span', { class: 'qte' }, i.qte || '—'), h('span', {}, i.v === null ? i.texte : i.nom)))]).filter(Boolean)] : []));
   };
   majApercu();
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
@@ -1521,7 +1525,17 @@ function ecranModifierRecette() {
       aVerifierLus(b),
       champ('ingredients', 'Ingrédients (un par ligne)', { lignes: 8, max: 20000, apres: majApercu,
         exemple: '1 lb bœuf haché\n1 oignon, haché\n2 boîtes (398 ml) maïs en crème\n½ tasse lait' }),
+      h('div', { class: 'relire' }, h('span', { class: 'petit' }, 'Ex. une vinaigrette à part :'),
+        h('button', { class: 'secondaire petit-bouton', onclick: () => {
+          const zone = document.getElementById('rec-ingredients');
+          const avant = String(b.ingredients || '').replace(/\s+$/, '');
+          b.ingredients = (avant ? avant + '\n\n' : '') + '# ';
+          zone.value = b.ingredients; majApercu();
+          zone.focus(); zone.setSelectionRange(zone.value.length, zone.value.length);
+          zone.scrollTop = zone.scrollHeight;
+        } }, '＋ Section')),
       restesLus(b),
+      h('p', { class: 'petit' }, 'Pour une section (ex. vinaigrette), écris son titre sur une ligne : « # Vinaigrette » ou « Vinaigrette : », puis ses ingrédients dessous.'),
       h('p', { class: 'petit' }, 'Écris la quantité au début de la ligne : « 2 tasses de farine », « 1 ½ c. à soupe huile ». Une ligne sans nombre (« Sel et poivre ») ne change pas avec les portions.'),
       apercu,
       editeurEtapes(b, 'preparation', 'Instructions'),
